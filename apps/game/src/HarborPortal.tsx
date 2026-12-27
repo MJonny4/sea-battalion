@@ -16,6 +16,7 @@ import {
   evaluateAchievements,
   isQuestComplete,
   rankTitle,
+  type AuctionLotView,
   type CannonId,
   type CaptainProfile,
   type CrewSpecialistId,
@@ -42,7 +43,8 @@ type HarborTab =
   | "logbook"
   | "messages"
   | "leaderboard"
-  | "achievements";
+  | "achievements"
+  | "auction";
 
 async function apiGet<T>(path: string, token: string | null): Promise<T> {
   const headers: Record<string, string> = {};
@@ -128,6 +130,8 @@ export function HarborPortal({
   const [mailSubject, setMailSubject] = useState("");
   const [mailBody, setMailBody] = useState("");
   const [leaderboard, setLeaderboard] = useState<LeaderboardSnapshot | null>(null);
+  const [auctionLots, setAuctionLots] = useState<AuctionLotView[]>([]);
+  const [bidDrafts, setBidDrafts] = useState<Record<string, string>>({});
 
   const loadGuilds = useCallback(async () => {
     if (!token) return;
@@ -179,13 +183,57 @@ export function HarborPortal({
     }
   }, [token]);
 
+  const loadAuction = useCallback(async () => {
+    if (!token) return;
+    try {
+      const data = await apiGet<{ lots: AuctionLotView[]; profile: CaptainProfile }>(
+        "/api/harbor/auction",
+        token,
+      );
+      setAuctionLots(data.lots);
+      setBidDrafts(prev => {
+        const next = { ...prev };
+        for (const lot of data.lots) {
+          if (!next[lot.id] || Number(next[lot.id]) < lot.minNextBid) {
+            next[lot.id] = String(lot.minNextBid);
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load Auction House.");
+    }
+  }, [token]);
+
   useEffect(() => {
     if (!profile) return;
     if (tab === "guild") void loadGuilds();
     else if (tab === "logbook") void loadLogbook();
     else if (tab === "messages") void loadMessages();
     else if (tab === "leaderboard") void loadLeaderboard();
-  }, [tab, profile, loadGuilds, loadLogbook, loadMessages, loadLeaderboard]);
+    else if (tab === "auction") void loadAuction();
+  }, [tab, profile, loadGuilds, loadLogbook, loadMessages, loadLeaderboard, loadAuction]);
+
+  async function submitBid(lot: AuctionLotView) {
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const amount = Math.round(Number(bidDrafts[lot.id] ?? lot.minNextBid));
+      const data = await apiPost<{ lots: AuctionLotView[]; profile: CaptainProfile }>(
+        "/api/harbor/auction/bid",
+        { lotId: lot.id, amount },
+        token,
+      );
+      onProfileChange(data.profile);
+      setAuctionLots(data.lots);
+      setNotice(`Bid ${amount}g placed on ${lot.title}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not place bid.");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   async function submitCreateGuild(event: FormEvent) {
     event.preventDefault();
@@ -607,6 +655,15 @@ export function HarborPortal({
             const ready = evaluateAchievements(profile).filter(a => a.unlocked && !a.claimed).length;
             return ready > 0 ? `Commendations (${ready})` : "Commendations";
           })()}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "auction"}
+          className={tab === "auction" ? "tab-active" : undefined}
+          onClick={() => setTab("auction")}
+        >
+          Auction House
         </button>
       </div>
 
@@ -1661,6 +1718,66 @@ export function HarborPortal({
                     Locked
                   </button>
                 )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {tab === "auction" && (
+        <div className="harbor-grid" id="auction-grid">
+          {auctionLots.map(lot => {
+            const draftVal = bidDrafts[lot.id] ?? String(lot.minNextBid);
+            const minsLeft = Math.max(0, Math.ceil((lot.endsAt - Date.now()) / 60_000));
+            return (
+              <article key={lot.id} className="harbor-card" data-spec-id={lot.specId}>
+                <h3>{lot.title}</h3>
+                <p>{lot.description}</p>
+                <dl>
+                  <div>
+                    <dt>Current bid</dt>
+                    <dd>{lot.currentBid > 0 ? `${lot.currentBid}g` : `Opening ${lot.startingBid}g`}</dd>
+                  </div>
+                  <div>
+                    <dt>Highest bidder</dt>
+                    <dd>
+                      {lot.highestBidderName
+                        ? `${lot.highestBidderName}${lot.isOwnBid ? " (You)" : ""}`
+                        : "No bids yet"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Time remaining</dt>
+                    <dd>{minsLeft} min</dd>
+                  </div>
+                </dl>
+                <form
+                  className="harbor-form"
+                  onSubmit={e => {
+                    e.preventDefault();
+                    void submitBid(lot);
+                  }}
+                >
+                  <label htmlFor={`bid-${lot.id}`}>
+                    Bid amount (min {lot.minNextBid}g)
+                    <input
+                      id={`bid-${lot.id}`}
+                      type="number"
+                      min={lot.minNextBid}
+                      step={1}
+                      value={draftVal}
+                      onChange={e =>
+                        setBidDrafts(prev => ({ ...prev, [lot.id]: e.target.value }))
+                      }
+                      disabled={working || lot.isOwnBid}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={working || lot.isOwnBid || profile.gold < lot.minNextBid}
+                  >
+                    {lot.isOwnBid ? "Winning Bid" : `Place Bid (${lot.minNextBid}g+)`}
+                  </button>
+                </form>
               </article>
             );
           })}

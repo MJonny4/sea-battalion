@@ -43,7 +43,7 @@ export const COMBAT = {
 export interface NpcArchetype {
   id: NpcArchetypeId;
   name: string;
-  assetId: "npc_raider" | "ship_frigate";
+  assetId: "npc_raider" | "ship_frigate" | "boss_adelheid";
   tier: 1 | 2 | 3;
   maxHp: number;
   speed: number;
@@ -175,7 +175,7 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
   ashen_adelheid: {
     id: "ashen_adelheid",
     name: "Ashen Flagship Adelheid",
-    assetId: "ship_frigate",
+    assetId: "boss_adelheid",
     tier: 3,
     maxHp: 520,
     speed: 112,
@@ -194,7 +194,7 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
 export interface MonsterArchetype {
   id: MonsterArchetypeId;
   name: string;
-  assetId: "monster_serpent";
+  assetId: "monster_serpent" | "monster_octopod" | "monster_leviathan";
   maxHp: number;
   speed: number;
   damage: number;
@@ -238,7 +238,7 @@ export const MONSTER_ARCHETYPES: Record<MonsterArchetypeId, MonsterArchetype> = 
   abyssal_octopod: {
     id: "abyssal_octopod",
     name: "Abyssal Octopod",
-    assetId: "monster_serpent",
+    assetId: "monster_octopod",
     maxHp: 240,
     speed: 112,
     damage: 24,
@@ -252,7 +252,7 @@ export const MONSTER_ARCHETYPES: Record<MonsterArchetypeId, MonsterArchetype> = 
   frostback_leviathan: {
     id: "frostback_leviathan",
     name: "Frostback Leviathan",
-    assetId: "monster_serpent",
+    assetId: "monster_leviathan",
     maxHp: 360,
     speed: 108,
     damage: 28,

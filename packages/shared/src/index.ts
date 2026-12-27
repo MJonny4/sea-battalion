@@ -22,7 +22,7 @@ export interface MovingShip extends Point {
 export interface IslandObstacle {
   id: string;
   name: string;
-  assetId: "town_haven";
+  assetId: "town_haven" | "town_frosthelm";
   x: number;
   y: number;
   collisionRadius: number;
@@ -275,6 +275,14 @@ export {
   type AchievementSpec,
   type AchievementStatus,
 } from "./achievements.js";
+export {
+  AUCTION,
+  AUCTION_LOT_SPECS,
+  validateAuctionBid,
+  type AuctionRewardKind,
+  type AuctionLotSpec,
+  type AuctionLotView,
+} from "./auction.js";
 export interface CommandError {
   code:
     | "INVALID_DESTINATION"

@@ -10,10 +10,11 @@ export interface GameServerOptions {
   dbPath?: string;
   rateLimit?: HarborRouterOptions["rateLimit"];
   eventBossDelayMs?: number;
+  auctionRoundMs?: number;
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
-  const store = new GameStore(options.dbPath);
+  const store = new GameStore(options.dbPath, { auctionRoundMs: options.auctionRoundMs });
 
   const server = new Server({
     transport: new WebSocketTransport({ maxPayload: 1024 }),

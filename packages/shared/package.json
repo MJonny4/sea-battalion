@@ -1,0 +1,17 @@
+{
+  "name": "@seebataillon/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@colyseus/schema": "5.0.49"
+  }
+}

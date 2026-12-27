@@ -1,0 +1,134 @@
+import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+
+async function join(page: Page, name: string) {
+  await page.goto("/");
+  await expect(page.getByRole("status")).toContainText("Not connected");
+  await page.getByLabel("Captain name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Set sail", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.locator("#ocean-chart canvas")).toBeVisible();
+}
+
+test("two independent captains share pointer and keyboard sailing, leave and rejoin", async ({
+  browser,
+}) => {
+  const firstContext = await browser.newContext();
+  const secondContext = await browser.newContext();
+  const first = await firstContext.newPage();
+  const second = await secondContext.newPage();
+  const errors: string[] = [];
+  for (const page of [first, second]) {
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(message.text());
+    });
+  }
+  try {
+    await join(first, "Ada");
+    await join(second, "Bo");
+    await expect(first.locator("#fleet li")).toHaveCount(2);
+    await expect(second.locator("#fleet li")).toHaveCount(2);
+    const chart = first.locator("#ocean-chart");
+    await expect(chart).toBeFocused();
+    await first.keyboard.press("ArrowRight");
+    const ada = second.locator('#fleet li[data-name="Ada"]');
+    await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(220);
+    const canvas = await chart.locator("canvas").boundingBox();
+    if (!canvas) throw new Error("Missing canvas.");
+    await first.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await expect(first.locator("#destination")).toContainText("800, 500");
+    await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(300);
+    await first.getByRole("button", { name: "Leave sea", exact: true }).click();
+    await expect(first.getByRole("status")).toContainText("Not connected");
+    await expect(first.getByLabel("Captain name", { exact: true })).toBeFocused();
+    await expect(second.locator("#fleet li")).toHaveCount(1);
+    await first.getByRole("button", { name: "Set sail", exact: true }).click();
+    await expect(first.getByRole("status")).toContainText("Connected");
+    await expect(second.locator("#fleet li")).toHaveCount(2);
+    expect(errors).toEqual([]);
+  } finally {
+    await firstContext.close();
+    await secondContext.close();
+  }
+});
+
+test("keeps launch explicit and renders a usable chart at every shipped width", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#fleet li")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Leave sea", exact: true })).toHaveCount(0);
+  await page.getByLabel("Captain name", { exact: true }).fill("Cartographer");
+  await page.getByRole("button", { name: "Set sail", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Connected");
+  for (const width of [1440, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      .toBe(true);
+    await expect(page.locator("#ocean-chart canvas")).toBeVisible();
+    await page.screenshot({ path: `test-results/sea-${width}.png`, fullPage: true });
+  }
+  await page.getByLabel("Destination X", { exact: true }).fill("400");
+  await page.getByLabel("Destination Y", { exact: true }).fill("600");
+  await page.getByRole("button", { name: "Sail to coordinates", exact: true }).click();
+  await expect(page.locator("#destination")).toContainText("400, 600");
+  await expect
+    .poll(async () =>
+      Number(await page.locator('#fleet li[data-name="Cartographer"]').getAttribute("data-y")),
+    )
+    .toBeGreaterThan(500);
+  await page.getByRole("button", { name: "Leave sea", exact: true }).click();
+});
+
+test("reports an unavailable server and permits an explicit retry", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto("/");
+  await page.route("**/matchmake/**", route =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: '{"error":"Unavailable"}',
+    }),
+  );
+  await page.getByLabel("Captain name", { exact: true }).fill("Retry Ada");
+  await page.getByRole("button", { name: "Set sail", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Could not launch");
+  await expect(page.getByRole("button", { name: "Set sail", exact: true })).toBeEnabled();
+  await page.unroute("**/matchmake/**");
+  await page.getByRole("button", { name: "Set sail", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Connected");
+  await page.getByRole("button", { name: "Leave sea", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test("ends a dropped guest voyage and only rejoins after another explicit launch", async ({
+  page,
+}) => {
+  let connection: WebSocketRoute | undefined;
+  let upstream: WebSocketRoute | undefined;
+  await page.routeWebSocket(url => url.searchParams.has("sessionId"), socket => {
+    connection = socket;
+    upstream = socket.connectToServer();
+  });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await join(page, "Rejoin Ada");
+  if (!connection || !upstream) throw new Error("Expected a room WebSocket.");
+  await Promise.all([
+    connection.close({ code: 1001, reason: "Test connection interruption" }),
+    upstream.close({ code: 1000, reason: "Test connection interruption" }),
+  ]);
+  await expect(page.getByRole("status")).toContainText("Not connected");
+  await expect(page.getByRole("alert")).toContainText("Connection lost");
+  await expect(page.locator("#fleet li")).toHaveCount(0);
+  await expect(page.locator("#destination")).toHaveText("—");
+  await page.getByRole("button", { name: "Set sail", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.locator("#ocean-chart canvas")).toHaveCount(1);
+  await expect(page.locator("#fleet li")).toHaveCount(1);
+  await page.getByRole("button", { name: "Leave sea", exact: true }).click();
+  expect(errors).toEqual([]);
+});

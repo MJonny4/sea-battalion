@@ -17,7 +17,7 @@ Read `docs/ARCHITECTURE.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, and `docs/task
 - Keep the server 100% authoritative: reject malformed, non-finite, out-of-bounds, forged, and excessive messages.
 - Keep the strict CSP in `apps/backend/src/server.ts`. Standard `.glb` models work without `'unsafe-eval'` or CDNs; self-host decoders if Draco compression is introduced later.
 - Do not touch the legacy Docker project `new` or external volume `new_mongo-data`.
-- Persistence is deferred to Milestone 3; use isolated disposable stores for database tests.
+- Persistence uses Node 24 built-in `node:sqlite` (WAL mode in `apps/backend/src/db.ts`, flushed outside the 50ms simulation tick); always use isolated `:memory:` or temp SQLite stores for database tests.
 - Install dependencies with `--ignore-scripts` and run `bun audit` after dependency changes.
 - Run `bun run check`, `bun run test`, `bun run build`, and `bun run test:e2e` before marking a milestone complete. Record results only in `docs/tasks/todo.md` with `[X]`. Remove redundant completed task/handoff Markdown; preserve specifications and active product/design/architecture references.
 - Commit each small, verified milestone locally on a feature branch. No pushes, deployments, paid services, or manual motion fixes unless explicitly requested.

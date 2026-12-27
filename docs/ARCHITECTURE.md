@@ -25,7 +25,7 @@ Seebataillon separates the authoritative 2D sea simulation from the 3D presentat
 | **Frontend UI (Harbor & HUD)** | React 19 + Vite + Tailwind CSS (`apps/game`) | Authentication/session, Harbor screens, Sea HUD, coordinate readout, minimap, target panel, accessible keyboard and text alternatives, and `room: RefObject<GameRoom \| null>`. Never stores per-frame entity positions in React state. |
 | **3D Sea Renderer** | **Plain `three`** (`three` + `@types/three`) in `apps/game/src/SeaChart.tsx` | Dedicated canvas controller replacing PixiJS. Reads `room.current.state` directly inside `renderer.setAnimationLoop` with frame `delta` interpolation — zero React re-renders per frame. |
 | **3D Asset Authoring** | Local **Blender** (via Blender Lab MCP) | Authors, cleans, scales, and exports binary `.glb` assets into `apps/game/public/models/`. Source `.blend` files live outside `public/` (e.g., `assets/blender/`). |
-| **Persistence** | Deferred to Milestone 3 | No database until Milestone 3. Never touch the parent Docker project `new` or external volume `new_mongo-data`. |
+| **Persistence** | Node 24+ built-in `node:sqlite` (`apps/backend/src/db.ts`) | WAL-mode file persistence flushed outside the 50ms simulation tick (3s interval, `onLeave`, `onDispose`). Use isolated `:memory:` or temp SQLite stores in tests. Never touch the legacy Docker project `new` or external volume `new_mongo-data`. |
 
 ---
 
@@ -148,4 +148,4 @@ Seebataillon separates the authoritative 2D sea simulation from the 3D presentat
 
 ## 7. Current Execution Status
 
-Milestone 0 is implemented on branch `feat/m0-threejs-sea-table`. Track active status, verified command outputs, and next milestones strictly in `docs/tasks/todo.md`.
+Milestones M0–M7.4 are completed, verified, and merged on `main` (5 sea sectors `1/1`–`3/1`, 11 Blender-authored `.glb` models, full Harbor Portal, combat/economy/social/auction/endgame systems, GitHub Actions CI, Docker Compose packaging, and WAL-safe SQLite backup script). Active verification records and the refinement backlog live strictly in `docs/tasks/todo.md`.

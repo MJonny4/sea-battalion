@@ -4,11 +4,11 @@
 
 A desktop-first browser multiplayer naval game inspired by classic Flash Seafight: an authoritative 2D coordinate sea table paired with real-time 3D entities (ships, towns/harbor islands, sea monsters) rendered in **Plain Three.js**, and a unified **React 19 + Tailwind CSS** web interface for both the Sea HUD and future Harbor portal.
 
-## Current milestone (M0 — Foundation & Three.js Sea Table)
+## Current shipped state (M0–M7.4)
 
-Two guests explicitly join the same sea room, see both 3D ships on the tiled isometric ocean coordinate table, steer via click-to-sail, arrow keys, or coordinate inputs, leave, and join again. Opening the page never joins automatically. A guest's ship is removed on departure; progress is temporary.
+Players can join immediately as guests or sign in with persistent Harbor Captain accounts. The game ships 5 connected sea sectors (`1/1` *Haven Reach*, `1/2` *Driftwood Shoals*, `2/1` *Marrow Sound*, `2/2` *Ironwake Channel*, and `3/1` *The Cauldron*) with sea-gate transfers, safe-harbor vs full-PvP zones, territory beacons, Sunken Lockboxes, and Event Bosses. Eleven Blender-authored `.glb` models (ships, towns, NPCs, sea monsters, and boss flagship) render over the isometric ocean coordinate table with procedural Three.js fallbacks.
 
-No accounts, database, `.glb` assets, combat, economy, inventory, or clans exist in Milestone 0.
+The unified Harbor Portal and Sea HUD deliver the complete naval loop: authoritative cannon/harpoon combat, tactical ammunition (*Chain Shot*, *Armor-Piercing Shot*, *Grapeshot*, *Incendiary Shot* burn DoT), close-range boarding, out-of-combat repair, Shipyard/Drydock, Foundry & Magazine, Harbor Master contracts, Tavern crew & Boarding Marines, Salvage Exchange, Harbor Auction House, Battalions with Treasury & Fleet Doctrine upgrades, Commendations, Logbook, Harbor Mail, Leaderboard, Sea Radio chat, and Web Audio SFX.
 
 ## Architecture and contracts
 
@@ -18,7 +18,7 @@ No accounts, database, `.glb` assets, combat, economy, inventory, or clans exist
 - Simulation target: `50ms`. State patches: `100ms`. Delayed step clamped to `100ms`.
 - Eight guests per room. Captain names are `2–20` letters, marks, digits, spaces, periods, apostrophes, or hyphens, trimmed on the server.
 - `moveTo` accepts strictly `{ x: number, y: number }`, finite and within bounds. Unknown keys, invalid input, and excessive messages are rejected or disconnected.
-- Live positions and destinations live only in RAM. Persistence starts in Milestone 3.
+- Live positions, combat, and destinations live strictly in RAM; durable captain, economy, auction, battalion, and social state persists via Node 24 built-in `node:sqlite` (`apps/backend/src/db.ts`, WAL mode) flushed outside the 50ms simulation tick. See `docs/DEPLOYMENT.md` for self-hosting and WAL-safe backup procedures.
 
 ## Verification and boundaries
 

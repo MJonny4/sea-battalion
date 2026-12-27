@@ -45,3 +45,10 @@ Updated 27 December 2026. This is the single active task and verification record
 - [X] **Milestone 7.4 — CI & Self-Hosting Packaging.**
   Added GitHub Actions workflow (`.github/workflows/ci.yml`: Node 24 + Bun 1.4.4 frozen install, `bun audit`, `bun run check`, `bun run test`, `bun run build`), multi-stage non-root `Dockerfile` + `.dockerignore`, isolated `compose.yml` (`name: seebataillon`, `seebataillon_sqlite_data` volume, never touching legacy `new`), zero-dependency WAL-safe backup script (`scripts/backup-sqlite.sh` using Node 24 `VACUUM INTO`), and updated `docs/DEPLOYMENT.md`.
   Verified (27 December 2026, M7.2–7.4 combined): `scripts/backup-sqlite.sh` tested cleanly against a disposable WAL SQLite DB; `bun audit` 0 vulnerabilities (214 packages); `bun run check` passed; `bun run test` passed (52/52 including `tests/auction.test.ts` 3/3); `bun run build` passed (278ms, zero warnings); Playwright E2E `11/11` passed (`auction.spec.ts` 1/1 plus all 10 existing specs; `harbor-m7-auction.png`, `sea-m7-frosthelm.png`, and `sea-m7-cauldron.png` visually inspected, zero page/CSP errors, zero horizontal overflow).
+
+## Next — Refinement Backlog
+
+- [ ] **Playtest & Balance Pass:** Playtest `1/1` → `3/1` live (`bun run dev`), tune cannon/harpoon/burn/boarding pacing, Gold & Doubloon economy, NPC aggro/leash feel, and Auction House cadence.
+- [ ] **Visual & 3D Polish:** Refine Blender `.glb` silhouettes/materials, ocean surface/wake readability, floating combat feedback, and orthographic camera zoom framing across desktop (`1440px`), tablet (`768px`), and mobile (`390px`).
+- [ ] **UX & Harbor Ergonomics:** Polish Harbor Portal tab flow, quest/commendation visibility, Sea HUD layout on narrow screens, and keyboard/accessibility ergonomics.
+- [ ] **Self-Hosting Docker Smoke Check:** Verify `docker compose -f compose.yml up --build` end-to-end (`/health`, WebSocket sailing, SQLite volume persistence, and `scripts/backup-sqlite.sh`) while keeping legacy Docker project `new` untouched.

@@ -115,6 +115,26 @@ export function Minimap({
             />
           </g>
         ))}
+        {mapDef.territory && (
+          <g key={mapDef.territory.id}>
+            <circle
+              cx={mapDef.territory.x}
+              cy={mapDef.territory.y}
+              r={mapDef.territory.captureRadius}
+              fill="#e3a83b"
+              fillOpacity={0.14}
+              stroke="#f1d082"
+              strokeWidth={10}
+              strokeDasharray="24 16"
+            />
+            <polygon
+              points={`${mapDef.territory.x},${mapDef.territory.y - 34} ${mapDef.territory.x + 34},${mapDef.territory.y} ${mapDef.territory.x},${mapDef.territory.y + 34} ${mapDef.territory.x - 34},${mapDef.territory.y}`}
+              fill="#f1d082"
+              stroke="#403024"
+              strokeWidth={8}
+            />
+          </g>
+        )}
         {own && Math.hypot(own.destinationX - own.x, own.destinationY - own.y) > 4 && (
           <line
             x1={own.x}

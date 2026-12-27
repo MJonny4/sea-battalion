@@ -8,7 +8,8 @@ export type NpcArchetypeId =
   | "salt_raider"
   | "red_brig"
   | "blackwake_schooner"
-  | "admiralty_patrol";
+  | "admiralty_patrol"
+  | "renegade_commodore";
 export type MonsterArchetypeId = "kelp_stalker" | "tideback_maw";
 
 export const COMBAT = {
@@ -36,8 +37,8 @@ export const COMBAT = {
 export interface NpcArchetype {
   id: NpcArchetypeId;
   name: string;
-  assetId: "npc_raider";
-  tier: 1 | 2;
+  assetId: "npc_raider" | "ship_frigate";
+  tier: 1 | 2 | 3;
   maxHp: number;
   speed: number;
   damage: number;
@@ -48,6 +49,7 @@ export interface NpcArchetype {
   goldReward: number;
   xpReward: number;
   aggressive: boolean;
+  isEventBoss?: boolean;
 }
 
 export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
@@ -130,6 +132,23 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
     goldReward: 145,
     xpReward: 100,
     aggressive: true,
+  },
+  renegade_commodore: {
+    id: "renegade_commodore",
+    name: "Renegade Commodore",
+    assetId: "ship_frigate",
+    tier: 3,
+    maxHp: 340,
+    speed: 118,
+    damage: 26,
+    range: 255,
+    reloadMs: 1850,
+    aggroRadius: 260,
+    leashRadius: 520,
+    goldReward: 260,
+    xpReward: 180,
+    aggressive: true,
+    isEventBoss: true,
   },
 };
 

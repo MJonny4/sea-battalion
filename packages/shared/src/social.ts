@@ -1,0 +1,216 @@
+import type { MapId } from "./maps.js";
+import type { ShipHullId } from "./catalog.js";
+
+export const SOCIAL = {
+  chatMaxLength: 200,
+  chatCooldownMs: 1200,
+  guildFoundCost: 25,
+  guildMaxMembers: 20,
+  messageSubjectMax: 60,
+  messageBodyMax: 500,
+  logbookLimit: 50,
+  leaderboardLimit: 20,
+  territoryCaptureRadius: 115,
+  territoryCaptureMs: 4000,
+  territoryGoldBonus: 0.15,
+  territoryXpBonus: 0.15,
+} as const;
+
+export const EVENT_BOSS = {
+  defaultInitialDelayMs: 15_000,
+  respawnIntervalMs: 90_000,
+} as const;
+
+export type ChatChannel = "sector" | "global";
+
+export interface ChatMessage {
+  id: string;
+  channel: ChatChannel;
+  senderName: string;
+  guildTag: string;
+  mapCode: string;
+  text: string;
+  createdAt: number;
+}
+
+export type LogbookCategory =
+  | "combat"
+  | "boarding"
+  | "harbor"
+  | "guild"
+  | "territory"
+  | "voyage"
+  | "event";
+
+export interface LogbookEntry {
+  id: string;
+  category: LogbookCategory;
+  summary: string;
+  createdAt: number;
+}
+
+export interface PrivateMessage {
+  id: string;
+  senderAccountId: string;
+  senderName: string;
+  recipientAccountId: string;
+  recipientName: string;
+  subject: string;
+  body: string;
+  readAt: number | null;
+  createdAt: number;
+}
+
+export interface GuildMemberSummary {
+  accountId: string;
+  captainName: string;
+  role: "leader" | "member";
+  rank: number;
+  kills: number;
+  xp: number;
+}
+
+export interface GuildInfo {
+  id: string;
+  name: string;
+  tag: string;
+  motto: string;
+  leaderAccountId: string;
+  memberCount: number;
+  territoriesHeld: number;
+  members: GuildMemberSummary[];
+}
+
+export interface GuildListItem {
+  id: string;
+  name: string;
+  tag: string;
+  motto: string;
+  memberCount: number;
+  territoriesHeld: number;
+}
+
+export interface TerritoryInfo {
+  id: string;
+  mapId: MapId;
+  name: string;
+  ownerGuildId: string | null;
+  ownerGuildTag: string | null;
+  ownerGuildName: string | null;
+  capturedAt: number | null;
+}
+
+export interface LeaderboardCaptain {
+  rankPosition: number;
+  captainName: string;
+  guildTag: string | null;
+  rank: number;
+  activeShipId: ShipHullId;
+  kills: number;
+  xp: number;
+  gold: number;
+}
+
+export interface LeaderboardGuild {
+  rankPosition: number;
+  name: string;
+  tag: string;
+  memberCount: number;
+  territoriesHeld: number;
+  totalKills: number;
+  totalXp: number;
+}
+
+export interface LeaderboardSnapshot {
+  captains: LeaderboardCaptain[];
+  guilds: LeaderboardGuild[];
+  territories: TerritoryInfo[];
+}
+
+export interface SectorAnnouncement {
+  kind: "event" | "territory";
+  message: string;
+  createdAt: number;
+}
+
+function stripControlChars(input: string): string {
+  // Remove ASCII control characters (except spaces) so chat/mail stay safe plain text.
+  return input.replace(/[\u0000-\u001F\u007F]/g, " ");
+}
+
+function stripControlCharsKeepNewlines(input: string): string {
+  return input.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, " ");
+}
+
+export function validateChatMessage(
+  value: unknown,
+): { channel: ChatChannel; text: string } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (keys.length !== 2 || !("channel" in input) || !("text" in input)) return null;
+  if (input.channel !== "sector" && input.channel !== "global") return null;
+  if (typeof input.text !== "string") return null;
+  const text = stripControlChars(input.text).replace(/\s+/g, " ").trim();
+  if (text.length < 1 || text.length > SOCIAL.chatMaxLength) return null;
+  return { channel: input.channel, text };
+}
+
+export function validateGuildCreate(
+  value: unknown,
+): { name: string; tag: string; motto: string } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (
+    keys.length < 2 ||
+    keys.length > 3 ||
+    !("name" in input) ||
+    !("tag" in input) ||
+    keys.some(k => k !== "name" && k !== "tag" && k !== "motto")
+  ) {
+    return null;
+  }
+  if (typeof input.name !== "string" || typeof input.tag !== "string") return null;
+  const name = stripControlChars(input.name).replace(/\s+/g, " ").trim();
+  if (!/^[A-Za-z0-9 .'-]{3,24}$/.test(name)) return null;
+  const tag = stripControlChars(input.tag).trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,4}$/.test(tag)) return null;
+  let motto = "";
+  if ("motto" in input && input.motto !== undefined) {
+    if (typeof input.motto !== "string") return null;
+    motto = stripControlChars(input.motto).replace(/\s+/g, " ").trim();
+    if (motto.length > 100) return null;
+  }
+  return { name, tag, motto };
+}
+
+export function validatePrivateMessage(
+  value: unknown,
+): { recipient: string; subject: string; body: string } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (
+    keys.length !== 3 ||
+    !("recipient" in input) ||
+    !("subject" in input) ||
+    !("body" in input)
+  ) {
+    return null;
+  }
+  if (
+    typeof input.recipient !== "string" ||
+    typeof input.subject !== "string" ||
+    typeof input.body !== "string"
+  ) {
+    return null;
+  }
+  const recipient = stripControlChars(input.recipient).trim();
+  if (recipient.length < 2 || recipient.length > 24) return null;
+  const subject = stripControlChars(input.subject).replace(/\s+/g, " ").trim();
+  if (subject.length < 1 || subject.length > SOCIAL.messageSubjectMax) return null;
+  const body = stripControlCharsKeepNewlines(input.body).replace(/\r\n/g, "\n").trim();
+  if (body.length < 1 || body.length > SOCIAL.messageBodyMax) return null;
+  return { recipient, subject, body };
+}

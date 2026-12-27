@@ -1,11 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   AMMO_CATALOG,
   COMBAT,
+  EVENT_BOSS,
   MAPS,
   MONSTER_ARCHETYPES,
   NPC_ARCHETYPES,
   SEA,
+  SOCIAL,
   Glitter,
   NpcShip,
   SeaMonster,
@@ -27,13 +30,16 @@ import {
   stepMovement,
   validateAmmoSelection,
   validateBoardCommand,
+  validateChatMessage,
   validateCombatMode,
   validateRepairToggle,
   validateSelectTarget,
   validateUsePortal,
   type AmmoTypeId,
+  type ChatMessage,
   type CombatEvent,
   type LimitedAmmoId,
+  type LogbookCategory,
   type MapId,
   type MapPortal,
   type MonsterArchetypeId,
@@ -42,20 +48,28 @@ import {
   type PortalTransferEvent,
   type QuestProgress,
   type SeaMapDefinition,
+  type SectorAnnouncement,
 } from "@seebataillon/shared";
 import type { GameStore } from "./db.ts";
+
+const EVENT_BOSS_ID = "npc_event_commodore";
 
 interface SeaRoomOptions {
   store?: GameStore;
   mapId?: MapId;
+  eventBossDelayMs?: number;
 }
 
 interface ShipRuntime {
   accountId: string | null;
+  guildId: string | null;
+  guildTag: string;
+  guildName: string;
   joinedAtMs: number;
   lastFireAt: number;
   lastBoardAt: number;
   lastDamagedAt: number;
+  lastChatAt: number;
   slowUntilMs: number;
   slowFactor: number;
   repairAccum: number;
@@ -64,6 +78,8 @@ interface ShipRuntime {
   cannonDamage: number;
   cannonReloadMs: number;
   repairPerSecond: number;
+  baseGoldMultiplier: number;
+  baseXpMultiplier: number;
   goldMultiplier: number;
   xpMultiplier: number;
   harpoonDamage: number;
@@ -138,6 +154,22 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   private mapDef: SeaMapDefinition = MAPS["1-1"];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private dirtyAccountIds = new Set<string>();
+  private pendingLogbook: Array<{
+    accountId: string;
+    category: LogbookCategory;
+    summary: string;
+  }> = [];
+  private pendingTerritorySave: {
+    id: string;
+    mapId: MapId;
+    name: string;
+    guildId: string;
+    guildTag: string;
+    guildName: string;
+  } | null = null;
+  private territoryOwnerGuildId: string | null = null;
+  private territoryContenderGuildId: string | null = null;
+  private eventBossNextAtMs = Number.POSITIVE_INFINITY;
   private nextSpawn = 0;
   private nextGlitterSeq = 1;
   private ambientCursor = 0;
@@ -156,6 +188,18 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     this.state.mapId = this.mapDef.id;
     this.state.pvpMode = this.mapDef.pvpMode;
     this.patchRate = SEA.patchMs;
+
+    if (this.mapDef.territory && this.store) {
+      const territory = this.store.getTerritory(this.mapDef.territory.id);
+      if (territory?.ownerGuildId) {
+        this.territoryOwnerGuildId = territory.ownerGuildId;
+        this.state.territoryOwnerTag = territory.ownerGuildTag ?? "";
+        this.state.territoryOwnerName = territory.ownerGuildName ?? "";
+      }
+    }
+    if (this.mapDef.eventBossSpawn) {
+      this.eventBossNextAtMs = options.eventBossDelayMs ?? EVENT_BOSS.defaultInitialDelayMs;
+    }
 
     for (const def of this.mapDef.npcs) {
       this.spawnNpc(def.id, def.archetype, def.home, def.waypoints);
@@ -391,6 +435,42 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.repairing = true;
     });
 
+    this.onMessage("sendChat", (client, payload: unknown) => {
+      const parsed = validateChatMessage(payload);
+      if (!parsed) {
+        client.send("commandError", {
+          code: "INVALID_CHAT",
+          message: "Enter a message between 1 and 200 characters.",
+        });
+        return;
+      }
+      const ship = this.state.ships.get(client.sessionId);
+      const rt = this.shipRuntime.get(client.sessionId);
+      if (!ship || !rt) return;
+      if (this.simTimeMs - rt.lastChatAt < SOCIAL.chatCooldownMs) {
+        client.send("commandError", {
+          code: "CHAT_COOLDOWN",
+          message: "Wait a moment before sending another message.",
+        });
+        return;
+      }
+      rt.lastChatAt = this.simTimeMs;
+
+      const msg: ChatMessage =
+        parsed.channel === "global" && this.store
+          ? this.store.postGlobalChat(ship.name, ship.guildTag, this.mapDef.code, parsed.text)
+          : {
+              id: randomUUID(),
+              channel: parsed.channel,
+              senderName: ship.name,
+              guildTag: ship.guildTag,
+              mapCode: this.mapDef.code,
+              text: parsed.text,
+              createdAt: Date.now(),
+            };
+      this.broadcast("chatMessage", msg);
+    });
+
     // https://docs.colyseus.io/room#game-loop
     this.setTimestep(elapsed => {
       const dt = Math.max(0, Math.min(elapsed, SEA.maximumStepMs));
@@ -434,8 +514,13 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
     if (profile) {
       const stats = computeShipStats(profile);
+      const holdsTerritory =
+        profile.guildId && this.store ? this.store.doesGuildHoldTerritory(profile.guildId) : false;
+      const territoryGoldBonus = holdsTerritory ? SOCIAL.territoryGoldBonus : 0;
+      const territoryXpBonus = holdsTerritory ? SOCIAL.territoryXpBonus : 0;
       ship.name = profile.captainName;
       ship.shipAssetId = stats.assetId;
+      ship.guildTag = profile.guildTag ?? "";
       ship.hp = stats.maxHp;
       ship.maxHp = stats.maxHp;
       ship.gold = profile.gold;
@@ -451,10 +536,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
       this.shipRuntime.set(client.sessionId, {
         accountId: profile.accountId,
+        guildId: profile.guildId,
+        guildTag: profile.guildTag ?? "",
+        guildName: profile.guildName ?? "",
         joinedAtMs: this.simTimeMs,
         lastFireAt: -10_000,
         lastBoardAt: -10_000,
         lastDamagedAt: -10_000,
+        lastChatAt: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
         repairAccum: 0,
@@ -463,8 +552,10 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         cannonDamage: stats.cannonDamage,
         cannonReloadMs: stats.cannonReloadMs,
         repairPerSecond: stats.repairPerSecond,
-        goldMultiplier: stats.goldMultiplier,
-        xpMultiplier: stats.xpMultiplier,
+        baseGoldMultiplier: stats.goldMultiplier,
+        baseXpMultiplier: stats.xpMultiplier,
+        goldMultiplier: stats.goldMultiplier + territoryGoldBonus,
+        xpMultiplier: stats.xpMultiplier + territoryXpBonus,
         harpoonDamage: COMBAT.baseHarpoonDamage,
         respawnIndex: spawnIndex,
         transferring: false,
@@ -473,6 +564,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     } else {
       ship.name = auth.name;
       ship.shipAssetId = "ship_cutter";
+      ship.guildTag = "";
       ship.hp = COMBAT.baseMaxHp;
       ship.maxHp = COMBAT.baseMaxHp;
       ship.gold = 0;
@@ -488,10 +580,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
       this.shipRuntime.set(client.sessionId, {
         accountId: null,
+        guildId: null,
+        guildTag: "",
+        guildName: "",
         joinedAtMs: this.simTimeMs,
         lastFireAt: -10_000,
         lastBoardAt: -10_000,
         lastDamagedAt: -10_000,
+        lastChatAt: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
         repairAccum: 0,
@@ -500,6 +596,8 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         cannonDamage: COMBAT.baseCannonDamage,
         cannonReloadMs: COMBAT.cannonReloadMs,
         repairPerSecond: COMBAT.repairPerSecond,
+        baseGoldMultiplier: 1,
+        baseXpMultiplier: 1,
         goldMultiplier: 1,
         xpMultiplier: 1,
         harpoonDamage: COMBAT.baseHarpoonDamage,
@@ -527,6 +625,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   onLeave(client: Client) {
     this.persistShipNow(client.sessionId);
+    this.flushSocialQueues();
     const departedTargetId = formatTargetId("ship", client.sessionId);
     this.state.ships.delete(client.sessionId);
     this.shipRuntime.delete(client.sessionId);
@@ -547,6 +646,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     for (const sessionId of this.shipRuntime.keys()) {
       this.persistShipNow(sessionId);
     }
+    this.flushSocialQueues();
     this.dirtyAccountIds.clear();
   }
 
@@ -594,8 +694,28 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     this.dirtyAccountIds.delete(rt.accountId);
   }
 
+  private queueLogbook(rt: ShipRuntime, category: LogbookCategory, summary: string) {
+    if (!rt.accountId || !this.store) return;
+    this.pendingLogbook.push({ accountId: rt.accountId, category, summary });
+  }
+
+  private flushSocialQueues() {
+    if (!this.store) return;
+    if (this.pendingTerritorySave) {
+      const t = this.pendingTerritorySave;
+      this.pendingTerritorySave = null;
+      this.store.setTerritoryOwner(t.id, t.mapId, t.name, t.guildId, t.guildTag, t.guildName);
+    }
+    if (this.pendingLogbook.length > 0) {
+      const batch = this.pendingLogbook.splice(0, this.pendingLogbook.length);
+      this.store.appendLogbookBatch(batch);
+    }
+  }
+
   private flushDirtyAccounts() {
-    if (!this.store || this.dirtyAccountIds.size === 0) return;
+    if (!this.store) return;
+    this.flushSocialQueues();
+    if (this.dirtyAccountIds.size === 0) return;
     for (const [sessionId, rt] of this.shipRuntime) {
       if (rt.accountId && this.dirtyAccountIds.has(rt.accountId)) {
         this.persistShipNow(sessionId);
@@ -616,11 +736,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     ship.repairing = false;
     ship.destinationX = ship.x;
     ship.destinationY = ship.y;
+    const targetMap = MAPS[portal.targetMapId];
+    this.queueLogbook(rt, "voyage", `Crossed sea gate into Sector ${targetMap.code} (${targetMap.name}).`);
     this.persistShipNow(client.sessionId, portal.targetMapId);
+    this.flushSocialQueues();
     const payload: PortalTransferEvent = {
       targetMapId: portal.targetMapId,
       fromMapId: this.mapDef.id,
-      mapName: MAPS[portal.targetMapId].name,
+      mapName: targetMap.name,
     };
     client.send("portalTransfer", payload);
   }
@@ -684,6 +807,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
     if (target.kind === "npc") {
       if (!target.entity.targetSessionId) target.entity.targetSessionId = sessionId;
+      this.queueLogbook(
+        rt,
+        "boarding",
+        `${captured ? "Captured" : "Boarded"} ${target.entity.name} (+${bonusGold}g salvage).`,
+      );
       this.emitCombat({
         type: "board",
         fromX: ship.x,
@@ -702,6 +830,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       const victimRt = this.shipRuntime.get(target.entityId);
       target.entity.repairing = false;
       if (victimRt) victimRt.lastDamagedAt = this.simTimeMs;
+      this.queueLogbook(
+        rt,
+        "boarding",
+        `${captured ? "Captured" : "Boarded"} ${target.entity.name} (+${bonusGold}g salvage).`,
+      );
       this.emitCombat({
         type: "board",
         fromX: ship.x,
@@ -963,6 +1096,116 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         }
       }
     }
+
+    // 6. Territory capture beacon & Event Boss timer (pure RAM, flushed outside tick)
+    this.tickTerritory(dt);
+    this.tickEventBoss();
+  }
+
+  private emitAnnouncement(kind: SectorAnnouncement["kind"], message: string) {
+    const payload: SectorAnnouncement = { kind, message, createdAt: Date.now() };
+    this.broadcast("sectorAnnouncement", payload);
+  }
+
+  private tickTerritory(dt: number) {
+    const outpost = this.mapDef.territory;
+    if (!outpost) return;
+
+    const guildsInZone = new Map<string, { guildTag: string; guildName: string; rts: ShipRuntime[] }>();
+    for (const [sessionId, ship] of this.state.ships) {
+      const rt = this.shipRuntime.get(sessionId);
+      if (!rt || !rt.guildId) continue;
+      if (Math.hypot(ship.x - outpost.x, ship.y - outpost.y) <= outpost.captureRadius) {
+        const entry = guildsInZone.get(rt.guildId);
+        if (entry) {
+          entry.rts.push(rt);
+        } else {
+          guildsInZone.set(rt.guildId, {
+            guildTag: rt.guildTag,
+            guildName: rt.guildName,
+            rts: [rt],
+          });
+        }
+      }
+    }
+
+    if (guildsInZone.size === 1) {
+      const [contenderId, info] = [...guildsInZone.entries()][0];
+      if (contenderId !== this.territoryOwnerGuildId) {
+        if (this.territoryContenderGuildId !== contenderId) {
+          this.territoryContenderGuildId = contenderId;
+          this.state.territoryContenderTag = info.guildTag;
+          this.state.territoryProgress = 0;
+        }
+        this.state.territoryProgress = Math.min(
+          1,
+          this.state.territoryProgress + dt / SOCIAL.territoryCaptureMs,
+        );
+        if (this.state.territoryProgress >= 1) {
+          const prevOwnerId = this.territoryOwnerGuildId;
+          this.territoryOwnerGuildId = contenderId;
+          this.territoryContenderGuildId = null;
+          this.state.territoryOwnerTag = info.guildTag;
+          this.state.territoryOwnerName = info.guildName;
+          this.state.territoryContenderTag = "";
+          this.state.territoryProgress = 0;
+
+          this.pendingTerritorySave = {
+            id: outpost.id,
+            mapId: this.mapDef.id,
+            name: outpost.name,
+            guildId: contenderId,
+            guildTag: info.guildTag,
+            guildName: info.guildName,
+          };
+
+          for (const rt of this.shipRuntime.values()) {
+            if (rt.guildId === contenderId) {
+              rt.goldMultiplier = rt.baseGoldMultiplier + SOCIAL.territoryGoldBonus;
+              rt.xpMultiplier = rt.baseXpMultiplier + SOCIAL.territoryXpBonus;
+            } else if (prevOwnerId && rt.guildId === prevOwnerId) {
+              rt.goldMultiplier = rt.baseGoldMultiplier;
+              rt.xpMultiplier = rt.baseXpMultiplier;
+            }
+          }
+
+          for (const rt of info.rts) {
+            this.queueLogbook(
+              rt,
+              "territory",
+              `Captured ${outpost.name} in Sector ${this.mapDef.code} for [${info.guildTag}] ${info.guildName}.`,
+            );
+          }
+          this.emitAnnouncement(
+            "territory",
+            `[${info.guildTag}] ${info.guildName} captured ${outpost.name}! (+15% Gold & XP for Battalion captains)`,
+          );
+        }
+        return;
+      }
+    }
+
+    if (this.state.territoryProgress > 0) {
+      this.state.territoryProgress = Math.max(0, this.state.territoryProgress - dt / 6000);
+      if (this.state.territoryProgress === 0) {
+        this.territoryContenderGuildId = null;
+        this.state.territoryContenderTag = "";
+      }
+    }
+  }
+
+  private tickEventBoss() {
+    const bossSpawn = this.mapDef.eventBossSpawn;
+    if (!bossSpawn) return;
+    if (this.state.npcs.has(EVENT_BOSS_ID)) return;
+    if (this.simTimeMs < this.eventBossNextAtMs) return;
+
+    this.spawnNpc(EVENT_BOSS_ID, "renegade_commodore", bossSpawn.home, bossSpawn.waypoints);
+    this.eventBossNextAtMs = Number.POSITIVE_INFINITY;
+    this.emitAnnouncement(
+      "event",
+      `Event Alert: Renegade Commodore sighted in ${this.mapDef.name} (${this.mapDef.code})! High Gold & XP bounty.`,
+    );
   }
 
   private resolveActiveAmmo(ship: Ship, mode: "cannon" | "harpoon"): AmmoTypeId {
@@ -1118,6 +1361,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   ) {
     const rt = this.npcRuntime.get(npcId);
     const spec = NPC_ARCHETYPES[npc.archetype as NpcArchetypeId] ?? NPC_ARCHETYPES.reef_skiff;
+    const isBoss = npcId === EVENT_BOSS_ID || Boolean(spec.isEventBoss);
     const goldEarned = Math.round(spec.goldReward * killerRt.goldMultiplier * goldBonusMultiplier);
     const xpEarned = Math.round(spec.xpReward * killerRt.xpMultiplier);
     killer.gold += goldEarned;
@@ -1127,6 +1371,19 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       killerRt.activeQuest.npcKills += 1;
     }
     this.markDirty(killerRt);
+    this.queueLogbook(
+      killerRt,
+      isBoss ? "event" : "combat",
+      isBoss
+        ? `Sank Event Boss ${npc.name} in ${this.mapDef.code} (+${goldEarned}g, +${xpEarned} XP).`
+        : `Sank ${npc.name} in ${this.mapDef.code} (+${goldEarned}g, +${xpEarned} XP).`,
+    );
+    if (isBoss) {
+      this.emitAnnouncement(
+        "event",
+        `Event Victory: ${killer.name} sank the ${npc.name} (+${goldEarned}g, +${xpEarned} XP)!`,
+      );
+    }
     this.emitCombat({
       type: "loot",
       x: npc.x,
@@ -1140,7 +1397,9 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     this.state.npcs.delete(npcId);
     this.npcRuntime.delete(npcId);
     this.clearTargetLocks(formatTargetId("npc", npcId));
-    if (rt) {
+    if (isBoss) {
+      this.eventBossNextAtMs = this.simTimeMs + EVENT_BOSS.respawnIntervalMs;
+    } else if (rt) {
       this.respawns.push({
         kind: "npc",
         id: rt.id,
@@ -1172,6 +1431,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       killerRt.activeQuest.monsterKills += 1;
     }
     this.markDirty(killerRt);
+    this.queueLogbook(
+      killerRt,
+      "combat",
+      `Hunted ${monster.name} in ${this.mapDef.code} (+${goldEarned}g, +${xpEarned} XP).`,
+    );
     this.emitCombat({
       type: "loot",
       x: monster.x,

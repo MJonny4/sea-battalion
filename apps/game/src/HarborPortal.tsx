@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AMMO_CATALOG,
   CANNON_CATALOG,
@@ -8,6 +8,7 @@ import {
   MARINE_BUNDLE,
   QUEST_CATALOG,
   SHIP_HULLS,
+  SOCIAL,
   computeShipStats,
   isQuestComplete,
   rankTitle,
@@ -15,12 +16,52 @@ import {
   type CaptainProfile,
   type CrewSpecialistId,
   type EquipmentId,
+  type GuildInfo,
+  type GuildListItem,
+  type LeaderboardSnapshot,
   type LimitedAmmoId,
+  type LogbookEntry,
+  type PrivateMessage,
   type QuestId,
   type ShipHullId,
+  type TerritoryInfo,
 } from "@seebataillon/shared";
 
-type HarborTab = "overview" | "shipyard" | "foundry" | "tavern" | "exchange" | "quests";
+type HarborTab =
+  | "overview"
+  | "shipyard"
+  | "foundry"
+  | "tavern"
+  | "exchange"
+  | "quests"
+  | "guild"
+  | "logbook"
+  | "messages"
+  | "leaderboard";
+
+async function apiGet<T>(path: string, token: string | null): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(path, { headers });
+  const data = (await response.json().catch(() => ({}))) as { error?: string } & T;
+  if (!response.ok) {
+    throw new Error(data.error ?? "Harbor request failed.");
+  }
+  return data;
+}
+
+function formatTime(ms: number): string {
+  try {
+    return new Date(ms).toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
 
 async function apiPost<T>(
   path: string,
@@ -66,6 +107,184 @@ export function HarborPortal({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState(false);
+
+  // M5 Social tab state
+  const [guilds, setGuilds] = useState<GuildListItem[]>([]);
+  const [myGuild, setMyGuild] = useState<GuildInfo | null>(null);
+  const [territories, setTerritories] = useState<TerritoryInfo[]>([]);
+  const [guildName, setGuildName] = useState("");
+  const [guildTag, setGuildTag] = useState("");
+  const [guildMotto, setGuildMotto] = useState("");
+  const [logbook, setLogbook] = useState<LogbookEntry[]>([]);
+  const [inbox, setInbox] = useState<PrivateMessage[]>([]);
+  const [outbox, setOutbox] = useState<PrivateMessage[]>([]);
+  const [mailTo, setMailTo] = useState("");
+  const [mailSubject, setMailSubject] = useState("");
+  const [mailBody, setMailBody] = useState("");
+  const [leaderboard, setLeaderboard] = useState<LeaderboardSnapshot | null>(null);
+
+  const loadGuilds = useCallback(async () => {
+    if (!token) return;
+    try {
+      const data = await apiGet<{
+        guilds: GuildListItem[];
+        myGuild: GuildInfo | null;
+        territories: TerritoryInfo[];
+      }>("/api/harbor/guilds", token);
+      setGuilds(data.guilds);
+      setMyGuild(data.myGuild);
+      setTerritories(data.territories);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load battalions.");
+    }
+  }, [token]);
+
+  const loadLogbook = useCallback(async () => {
+    if (!token) return;
+    try {
+      const data = await apiGet<{ entries: LogbookEntry[] }>("/api/harbor/logbook", token);
+      setLogbook(data.entries);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load logbook.");
+    }
+  }, [token]);
+
+  const loadMessages = useCallback(async () => {
+    if (!token) return;
+    try {
+      const data = await apiGet<{
+        inbox: PrivateMessage[];
+        outbox: PrivateMessage[];
+        unreadCount: number;
+      }>("/api/harbor/messages", token);
+      setInbox(data.inbox);
+      setOutbox(data.outbox);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load Harbor Mail.");
+    }
+  }, [token]);
+
+  const loadLeaderboard = useCallback(async () => {
+    try {
+      const data = await apiGet<LeaderboardSnapshot>("/api/harbor/leaderboard", token);
+      setLeaderboard(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load leaderboard.");
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (tab === "guild") void loadGuilds();
+    else if (tab === "logbook") void loadLogbook();
+    else if (tab === "messages") void loadMessages();
+    else if (tab === "leaderboard") void loadLeaderboard();
+  }, [tab, profile, loadGuilds, loadLogbook, loadMessages, loadLeaderboard]);
+
+  async function submitCreateGuild(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ profile: CaptainProfile; guild: GuildInfo }>(
+        "/api/harbor/guilds/create",
+        { name: guildName, tag: guildTag, motto: guildMotto },
+        token,
+      );
+      onProfileChange(data.profile);
+      setMyGuild(data.guild);
+      setGuildName("");
+      setGuildTag("");
+      setGuildMotto("");
+      setNotice(`Founded Battalion [${data.guild.tag}] ${data.guild.name}.`);
+      await loadGuilds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not found Battalion.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitJoinGuild(guildId: string) {
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ profile: CaptainProfile; guild: GuildInfo }>(
+        "/api/harbor/guilds/join",
+        { guildId },
+        token,
+      );
+      onProfileChange(data.profile);
+      setMyGuild(data.guild);
+      setNotice(`Joined Battalion [${data.guild.tag}] ${data.guild.name}.`);
+      await loadGuilds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not join Battalion.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitLeaveGuild() {
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ profile: CaptainProfile }>("/api/harbor/guilds/leave", {}, token);
+      onProfileChange(data.profile);
+      setMyGuild(null);
+      setNotice("You left your Battalion.");
+      await loadGuilds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not leave Battalion.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitSendMessage(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ message: PrivateMessage; profile: CaptainProfile }>(
+        "/api/harbor/messages/send",
+        { recipient: mailTo, subject: mailSubject, body: mailBody },
+        token,
+      );
+      if (data.profile) onProfileChange(data.profile);
+      setMailTo("");
+      setMailSubject("");
+      setMailBody("");
+      setNotice(`Dispatched Harbor Mail to ${data.message.recipientName}.`);
+      await loadMessages();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send message.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function markRead(messageId: string) {
+    setError("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ message: PrivateMessage; profile: CaptainProfile }>(
+        `/api/harbor/messages/${encodeURIComponent(messageId)}/read`,
+        {},
+        token,
+      );
+      if (data.profile) onProfileChange(data.profile);
+      await loadMessages();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update message.");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   async function submitAuth(event: FormEvent) {
     event.preventDefault();
@@ -287,6 +506,42 @@ export function HarborPortal({
           onClick={() => setTab("quests")}
         >
           Harbor Master
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "guild"}
+          className={tab === "guild" ? "tab-active" : undefined}
+          onClick={() => setTab("guild")}
+        >
+          {profile.guildTag ? `Battalion [${profile.guildTag}]` : "Battalion"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "logbook"}
+          className={tab === "logbook" ? "tab-active" : undefined}
+          onClick={() => setTab("logbook")}
+        >
+          Logbook
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "messages"}
+          className={tab === "messages" ? "tab-active" : undefined}
+          onClick={() => setTab("messages")}
+        >
+          {profile.unreadMessages > 0 ? `Harbor Mail (${profile.unreadMessages})` : "Harbor Mail"}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "leaderboard"}
+          className={tab === "leaderboard" ? "tab-active" : undefined}
+          onClick={() => setTab("leaderboard")}
+        >
+          Leaderboard
         </button>
       </div>
 
@@ -791,6 +1046,396 @@ export function HarborPortal({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {tab === "guild" && (
+        <div className="harbor-grid">
+          {myGuild ? (
+            <article className="harbor-card" id="my-battalion-card">
+              <h3>
+                [{myGuild.tag}] {myGuild.name}
+              </h3>
+              <p>{myGuild.motto || "No battalion motto posted."}</p>
+              <dl>
+                <div>
+                  <dt>Members</dt>
+                  <dd>
+                    {myGuild.memberCount} / {SOCIAL.guildMaxMembers}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Territories held</dt>
+                  <dd>{myGuild.territoriesHeld}</dd>
+                </div>
+              </dl>
+              <div className="table-scroll">
+                <table className="harbor-table">
+                  <thead>
+                    <tr>
+                      <th>Captain</th>
+                      <th>Role</th>
+                      <th>Rank</th>
+                      <th>Kills</th>
+                      <th>XP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {myGuild.members.map(m => (
+                      <tr key={m.accountId}>
+                        <td>{m.captainName}</td>
+                        <td>{m.role === "leader" ? "Commander" : "Captain"}</td>
+                        <td>{m.rank}</td>
+                        <td>{m.kills}</td>
+                        <td>{m.xp}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={working}
+                onClick={() => void submitLeaveGuild()}
+              >
+                Leave Battalion
+              </button>
+            </article>
+          ) : (
+            <article className="harbor-card">
+              <h3>Found a Battalion ({SOCIAL.guildFoundCost}g)</h3>
+              <p>
+                Rally captains under a shared banner to capture the Sovereign Shoal Beacon in
+                Sector 2/1 (+15% Gold &amp; XP bonus).
+              </p>
+              <form className="harbor-form" onSubmit={submitCreateGuild}>
+                <label htmlFor="guild-name">
+                  Battalion name
+                  <input
+                    id="guild-name"
+                    value={guildName}
+                    onChange={e => setGuildName(e.target.value)}
+                    minLength={3}
+                    maxLength={24}
+                    placeholder="e.g. Iron Tide"
+                    required
+                  />
+                </label>
+                <label htmlFor="guild-tag">
+                  Tag (2–4 chars)
+                  <input
+                    id="guild-tag"
+                    value={guildTag}
+                    onChange={e => setGuildTag(e.target.value.toUpperCase())}
+                    minLength={2}
+                    maxLength={4}
+                    placeholder="IRON"
+                    required
+                  />
+                </label>
+                <label htmlFor="guild-motto">
+                  Motto (optional)
+                  <input
+                    id="guild-motto"
+                    value={guildMotto}
+                    onChange={e => setGuildMotto(e.target.value)}
+                    maxLength={100}
+                    placeholder="Hold the shoals."
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={working || profile.gold < SOCIAL.guildFoundCost}
+                >
+                  Found Battalion ({SOCIAL.guildFoundCost}g)
+                </button>
+              </form>
+            </article>
+          )}
+
+          <article className="harbor-card">
+            <h3>Territory Control</h3>
+            <ul className="social-list">
+              {territories.length === 0 ? (
+                <li>No contested beacons registered.</li>
+              ) : (
+                territories.map(t => (
+                  <li key={t.id}>
+                    <strong>{t.name}</strong>
+                    <span>
+                      Sector {MAPS[t.mapId]?.code ?? t.mapId} ·{" "}
+                      {t.ownerGuildTag
+                        ? `Held by [${t.ownerGuildTag}] ${t.ownerGuildName}`
+                        : "Unclaimed"}
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+            <h3>Active Battalions</h3>
+            {guilds.length === 0 ? (
+              <p>No battalions founded yet.</p>
+            ) : (
+              <ul className="social-list">
+                {guilds.map(g => (
+                  <li key={g.id} className="social-list-row">
+                    <div>
+                      <strong>
+                        [{g.tag}] {g.name}
+                      </strong>
+                      <span>
+                        {g.memberCount} captains · {g.territoriesHeld} territories
+                      </span>
+                    </div>
+                    {!myGuild && (
+                      <button
+                        type="button"
+                        disabled={working || g.memberCount >= SOCIAL.guildMaxMembers}
+                        onClick={() => void submitJoinGuild(g.id)}
+                      >
+                        Join
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={working}
+              onClick={() => void loadGuilds()}
+            >
+              Refresh Battalions
+            </button>
+          </article>
+        </div>
+      )}
+
+      {tab === "logbook" && (
+        <article className="harbor-card" id="logbook-panel">
+          <div className="panel-head-row">
+            <h3>Captain&apos;s Logbook</h3>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={working}
+              onClick={() => void loadLogbook()}
+            >
+              Refresh Log
+            </button>
+          </div>
+          {logbook.length === 0 ? (
+            <p>No entries recorded yet. Sail out, trade in Harbor, or complete contracts.</p>
+          ) : (
+            <ul className="social-list" id="logbook-list">
+              {logbook.map(entry => (
+                <li key={entry.id}>
+                  <div className="log-row-head">
+                    <span className={`log-badge log-${entry.category}`}>{entry.category}</span>
+                    <span className="log-time">{formatTime(entry.createdAt)}</span>
+                  </div>
+                  <p>{entry.summary}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+      )}
+
+      {tab === "messages" && (
+        <div className="harbor-grid">
+          <article className="harbor-card">
+            <h3>Send Harbor Mail</h3>
+            <form className="harbor-form" onSubmit={submitSendMessage}>
+              <label htmlFor="mail-recipient">
+                Recipient (username or captain name)
+                <input
+                  id="mail-recipient"
+                  value={mailTo}
+                  onChange={e => setMailTo(e.target.value)}
+                  minLength={2}
+                  maxLength={24}
+                  placeholder="e.g. mate_m5"
+                  required
+                />
+              </label>
+              <label htmlFor="mail-subject">
+                Subject
+                <input
+                  id="mail-subject"
+                  value={mailSubject}
+                  onChange={e => setMailSubject(e.target.value)}
+                  minLength={1}
+                  maxLength={SOCIAL.messageSubjectMax}
+                  placeholder="Convoy rendezvous"
+                  required
+                />
+              </label>
+              <label htmlFor="mail-body">
+                Message
+                <textarea
+                  id="mail-body"
+                  rows={4}
+                  value={mailBody}
+                  onChange={e => setMailBody(e.target.value)}
+                  minLength={1}
+                  maxLength={SOCIAL.messageBodyMax}
+                  placeholder="Meet at Lantern Cay before dusk."
+                  required
+                />
+              </label>
+              <button type="submit" disabled={working}>
+                Send Mail
+              </button>
+            </form>
+          </article>
+
+          <article className="harbor-card">
+            <div className="panel-head-row">
+              <h3>Inbox ({inbox.length})</h3>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={working}
+                onClick={() => void loadMessages()}
+              >
+                Refresh
+              </button>
+            </div>
+            {inbox.length === 0 ? (
+              <p>Your inbox is empty.</p>
+            ) : (
+              <ul className="social-list" id="mail-inbox">
+                {inbox.map(m => (
+                  <li key={m.id}>
+                    <div className="log-row-head">
+                      <strong>
+                        {m.readAt === null ? "Unread · " : ""}
+                        {m.subject}
+                      </strong>
+                      <span className="log-time">{formatTime(m.createdAt)}</span>
+                    </div>
+                    <span className="log-time">From {m.senderName}</span>
+                    <p>{m.body}</p>
+                    {m.readAt === null && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={working}
+                        onClick={() => void markRead(m.id)}
+                      >
+                        Mark Read
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <h3>Sent ({outbox.length})</h3>
+            {outbox.length === 0 ? (
+              <p>No dispatches sent yet.</p>
+            ) : (
+              <ul className="social-list" id="mail-outbox">
+                {outbox.map(m => (
+                  <li key={m.id}>
+                    <div className="log-row-head">
+                      <strong>{m.subject}</strong>
+                      <span className="log-time">To {m.recipientName}</span>
+                    </div>
+                    <p>{m.body}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </article>
+        </div>
+      )}
+
+      {tab === "leaderboard" && (
+        <div className="harbor-grid">
+          <article className="harbor-card">
+            <div className="panel-head-row">
+              <h3>Top Captains</h3>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={working}
+                onClick={() => void loadLeaderboard()}
+              >
+                Refresh
+              </button>
+            </div>
+            <div className="table-scroll">
+              <table className="harbor-table" id="leaderboard-captains">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Captain</th>
+                    <th>Rank</th>
+                    <th>Hull</th>
+                    <th>Kills</th>
+                    <th>XP</th>
+                    <th>Gold</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(leaderboard?.captains ?? []).map(c => (
+                    <tr key={`${c.rankPosition}-${c.captainName}`}>
+                      <td>{c.rankPosition}</td>
+                      <td>
+                        {c.guildTag ? `[${c.guildTag}] ` : ""}
+                        {c.captainName}
+                      </td>
+                      <td>{c.rank}</td>
+                      <td>{SHIP_HULLS[c.activeShipId]?.name ?? c.activeShipId}</td>
+                      <td>{c.kills}</td>
+                      <td>{c.xp}</td>
+                      <td>{c.gold}g</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article className="harbor-card">
+            <h3>Top Battalions</h3>
+            {leaderboard && leaderboard.guilds.length > 0 ? (
+              <div className="table-scroll">
+                <table className="harbor-table" id="leaderboard-guilds">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Battalion</th>
+                      <th>Members</th>
+                      <th>Territories</th>
+                      <th>Kills</th>
+                      <th>XP</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {leaderboard.guilds.map(g => (
+                      <tr key={`${g.rankPosition}-${g.tag}`}>
+                        <td>{g.rankPosition}</td>
+                        <td>
+                          [{g.tag}] {g.name}
+                        </td>
+                        <td>{g.memberCount}</td>
+                        <td>{g.territoriesHeld}</td>
+                        <td>{g.totalKills}</td>
+                        <td>{g.totalXp}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p>No battalions ranked yet.</p>
+            )}
+          </article>
         </div>
       )}
     </section>

@@ -11,23 +11,37 @@ import {
   QUEST_CATALOG,
   RANKS,
   SHIP_HULLS,
+  SOCIAL,
   STARTER_EQUIPMENT,
   STARTER_OWNED_EQUIPMENT,
   captainName,
   isQuestComplete,
   isValidMapId,
+  validateGuildCreate,
   validatePassword,
+  validatePrivateMessage,
   validateUsername,
   type CannonId,
   type CaptainProfile,
+  type ChatMessage,
   type CrewSpecialistId,
   type EquipmentId,
   type EquippedGear,
+  type GuildInfo,
+  type GuildListItem,
+  type GuildMemberSummary,
+  type LeaderboardCaptain,
+  type LeaderboardGuild,
+  type LeaderboardSnapshot,
   type LimitedAmmoId,
+  type LogbookCategory,
+  type LogbookEntry,
   type MapId,
+  type PrivateMessage,
   type QuestId,
   type QuestProgress,
   type ShipHullId,
+  type TerritoryInfo,
 } from "@seebataillon/shared";
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -69,6 +83,10 @@ interface CaptainRow {
   equipment_json: string;
   active_quest_json: string | null;
   completed_quests_json: string;
+  guild_id: string | null;
+  guild_tag: string | null;
+  guild_name: string | null;
+  unread_messages: number;
 }
 
 export interface VoyageSnapshot {
@@ -157,6 +175,10 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     equipment,
     activeQuest,
     completedQuests,
+    guildId: row.guild_id ?? null,
+    guildTag: row.guild_tag ?? null,
+    guildName: row.guild_name ?? null,
+    unreadMessages: Math.max(0, Number(row.unread_messages ?? 0)),
   };
 }
 
@@ -221,7 +243,80 @@ export class GameStore {
         completed_quests_json TEXT NOT NULL,
         FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS guilds (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        tag TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        motto TEXT NOT NULL DEFAULT '',
+        leader_account_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS guild_members (
+        account_id TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member',
+        joined_at INTEGER NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+        FOREIGN KEY (guild_id) REFERENCES guilds(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS territories (
+        id TEXT PRIMARY KEY,
+        map_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        owner_guild_id TEXT,
+        owner_guild_tag TEXT,
+        owner_guild_name TEXT,
+        captured_at INTEGER,
+        FOREIGN KEY (owner_guild_id) REFERENCES guilds(id) ON DELETE SET NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS logbook_entries (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_logbook_account_time
+        ON logbook_entries (account_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS private_messages (
+        id TEXT PRIMARY KEY,
+        sender_account_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        recipient_account_id TEXT NOT NULL,
+        recipient_name TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        read_at INTEGER,
+        created_at INTEGER NOT NULL,
+        FOREIGN KEY (sender_account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+        FOREIGN KEY (recipient_account_id) REFERENCES accounts(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_messages_recipient_time
+        ON private_messages (recipient_account_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS global_chat (
+        id TEXT PRIMARY KEY,
+        sender_name TEXT NOT NULL,
+        guild_tag TEXT NOT NULL DEFAULT '',
+        map_code TEXT NOT NULL DEFAULT 'Harbor',
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_global_chat_time
+        ON global_chat (created_at DESC);
     `);
+
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO territories (id, map_id, name) VALUES ('marrow_beacon', '2-1', 'Sovereign Shoal Beacon')",
+      )
+      .run();
 
     // Safe forward migration for existing M3 SQLite databases
     const columns = this.db.prepare("PRAGMA table_info(captains)").all() as Array<{ name: string }>;
@@ -379,9 +474,14 @@ export class GameStore {
                 c.owned_ships_json, c.active_ship_id,
                 c.cannons_json, c.ammo_json,
                 c.crew_json, c.marines, c.owned_equipment_json, c.equipment_json,
-                c.active_quest_json, c.completed_quests_json
+                c.active_quest_json, c.completed_quests_json,
+                g.id AS guild_id, g.tag AS guild_tag, g.name AS guild_name,
+                (SELECT COUNT(*) FROM private_messages pm
+                 WHERE pm.recipient_account_id = a.id AND pm.read_at IS NULL) AS unread_messages
          FROM accounts a
          JOIN captains c ON c.account_id = a.id
+         LEFT JOIN guild_members gm ON gm.account_id = a.id
+         LEFT JOIN guilds g ON g.id = gm.guild_id
          WHERE a.id = ?`,
       )
       .get(accountId) as CaptainRow | undefined;
@@ -470,6 +570,7 @@ export class GameStore {
           "UPDATE captains SET gold = ?, owned_ships_json = ?, active_ship_id = ? WHERE account_id = ?",
         )
         .run(profile.gold - spec.price, JSON.stringify(ownedShips), spec.id, accountId);
+      this.insertLogbookRow(accountId, "harbor", `Commissioned ${spec.name} for ${spec.price}g.`);
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
@@ -642,6 +743,7 @@ export class GameStore {
           JSON.stringify(equipment),
           accountId,
         );
+      this.insertLogbookRow(accountId, "harbor", `Acquired ${spec.name} for ${spec.price}g.`);
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
@@ -720,12 +822,683 @@ export class GameStore {
            WHERE account_id = ?`,
         )
         .run(nextGold, nextXp, nextRank, JSON.stringify(completed), accountId);
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Completed contract "${spec.name}" (+${spec.rewardGold}g, +${spec.rewardXp} XP).`,
+      );
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  private insertLogbookRow(accountId: string, category: LogbookCategory, summary: string) {
+    this.db
+      .prepare(
+        "INSERT INTO logbook_entries (id, account_id, category, summary, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(randomUUID(), accountId, category, summary.slice(0, 240), Date.now());
+    this.db
+      .prepare(
+        `DELETE FROM logbook_entries
+         WHERE account_id = ?
+           AND id NOT IN (
+             SELECT id FROM logbook_entries
+             WHERE account_id = ?
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT 100
+           )`,
+      )
+      .run(accountId, accountId);
+  }
+
+  appendLogbook(accountId: string, category: LogbookCategory, summary: string): void {
+    if (this.closed) return;
+    this.insertLogbookRow(accountId, category, summary);
+  }
+
+  appendLogbookBatch(
+    entries: ReadonlyArray<{ accountId: string; category: LogbookCategory; summary: string }>,
+  ): void {
+    if (this.closed || entries.length === 0) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const entry of entries) {
+        this.insertLogbookRow(entry.accountId, entry.category, entry.summary);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getLogbook(accountId: string, limit = SOCIAL.logbookLimit): LogbookEntry[] {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT id, category, summary, created_at
+         FROM logbook_entries
+         WHERE account_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(accountId, safeLimit) as Array<{
+      id: string;
+      category: LogbookCategory;
+      summary: string;
+      created_at: number;
+    }>;
+    return rows.map(r => ({
+      id: r.id,
+      category: r.category,
+      summary: r.summary,
+      createdAt: r.created_at,
+    }));
+  }
+
+  sendPrivateMessage(senderAccountId: string, rawPayload: unknown): PrivateMessage {
+    const parsed = validatePrivateMessage(rawPayload);
+    if (!parsed) {
+      throw new StoreError(
+        400,
+        "INVALID_MESSAGE",
+        "Provide a recipient, subject (1–60 chars), and message body (1–500 chars).",
+      );
+    }
+    const sender = this.getProfile(senderAccountId);
+    if (!sender) throw new StoreError(404, "NOT_FOUND", "Sender account not found.");
+
+    const recipient = this.db
+      .prepare(
+        `SELECT id, captain_name FROM accounts
+         WHERE username = ? COLLATE NOCASE OR captain_name = ? COLLATE NOCASE
+         LIMIT 1`,
+      )
+      .get(parsed.recipient, parsed.recipient) as { id: string; captain_name: string } | undefined;
+    if (!recipient) {
+      throw new StoreError(404, "RECIPIENT_NOT_FOUND", `No captain found matching "${parsed.recipient}".`);
+    }
+    if (recipient.id === senderAccountId) {
+      throw new StoreError(400, "SELF_MESSAGE", "You cannot send Harbor Mail to yourself.");
+    }
+
+    const id = randomUUID();
+    const createdAt = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO private_messages (
+          id, sender_account_id, sender_name, recipient_account_id, recipient_name,
+          subject, body, read_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+      )
+      .run(
+        id,
+        sender.accountId,
+        sender.captainName,
+        recipient.id,
+        recipient.captain_name,
+        parsed.subject,
+        parsed.body,
+        createdAt,
+      );
+
+    return {
+      id,
+      senderAccountId: sender.accountId,
+      senderName: sender.captainName,
+      recipientAccountId: recipient.id,
+      recipientName: recipient.captain_name,
+      subject: parsed.subject,
+      body: parsed.body,
+      readAt: null,
+      createdAt,
+    };
+  }
+
+  getMessages(accountId: string): {
+    inbox: PrivateMessage[];
+    outbox: PrivateMessage[];
+    unreadCount: number;
+  } {
+    type MsgRow = {
+      id: string;
+      sender_account_id: string;
+      sender_name: string;
+      recipient_account_id: string;
+      recipient_name: string;
+      subject: string;
+      body: string;
+      read_at: number | null;
+      created_at: number;
+    };
+    const mapRow = (r: MsgRow): PrivateMessage => ({
+      id: r.id,
+      senderAccountId: r.sender_account_id,
+      senderName: r.sender_name,
+      recipientAccountId: r.recipient_account_id,
+      recipientName: r.recipient_name,
+      subject: r.subject,
+      body: r.body,
+      readAt: r.read_at,
+      createdAt: r.created_at,
+    });
+    const inboxRows = this.db
+      .prepare(
+        `SELECT * FROM private_messages
+         WHERE recipient_account_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 50`,
+      )
+      .all(accountId) as MsgRow[];
+    const outboxRows = this.db
+      .prepare(
+        `SELECT * FROM private_messages
+         WHERE sender_account_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 50`,
+      )
+      .all(accountId) as MsgRow[];
+    const inbox = inboxRows.map(mapRow);
+    const outbox = outboxRows.map(mapRow);
+    const unreadCount = inbox.filter(m => m.readAt === null).length;
+    return { inbox, outbox, unreadCount };
+  }
+
+  markMessageRead(accountId: string, messageId: unknown): PrivateMessage {
+    if (typeof messageId !== "string" || messageId.length < 4) {
+      throw new StoreError(400, "INVALID_MESSAGE_ID", "Invalid message identifier.");
+    }
+    const existing = this.db
+      .prepare("SELECT * FROM private_messages WHERE id = ?")
+      .get(messageId) as
+      | {
+          id: string;
+          sender_account_id: string;
+          sender_name: string;
+          recipient_account_id: string;
+          recipient_name: string;
+          subject: string;
+          body: string;
+          read_at: number | null;
+          created_at: number;
+        }
+      | undefined;
+    if (!existing) throw new StoreError(404, "NOT_FOUND", "Message not found.");
+    if (existing.recipient_account_id !== accountId) {
+      throw new StoreError(403, "FORBIDDEN", "Only the recipient can mark this message read.");
+    }
+    const readAt = existing.read_at ?? Date.now();
+    if (existing.read_at === null) {
+      this.db.prepare("UPDATE private_messages SET read_at = ? WHERE id = ?").run(readAt, messageId);
+    }
+    return {
+      id: existing.id,
+      senderAccountId: existing.sender_account_id,
+      senderName: existing.sender_name,
+      recipientAccountId: existing.recipient_account_id,
+      recipientName: existing.recipient_name,
+      subject: existing.subject,
+      body: existing.body,
+      readAt,
+      createdAt: existing.created_at,
+    };
+  }
+
+  createGuild(
+    accountId: string,
+    rawPayload: unknown,
+  ): { profile: CaptainProfile; guild: GuildInfo } {
+    const parsed = validateGuildCreate(rawPayload);
+    if (!parsed) {
+      throw new StoreError(
+        400,
+        "INVALID_GUILD",
+        "Use a Battalion name (3–24 letters/numbers) and a 2–4 character tag.",
+      );
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.guildId) {
+        throw new StoreError(409, "ALREADY_IN_GUILD", "Leave your current Battalion first.");
+      }
+      if (profile.gold < SOCIAL.guildFoundCost) {
+        throw new StoreError(
+          400,
+          "INSUFFICIENT_GOLD",
+          `Founding a Battalion requires ${SOCIAL.guildFoundCost}g.`,
+        );
+      }
+      const dup = this.db
+        .prepare("SELECT id FROM guilds WHERE name = ? COLLATE NOCASE OR tag = ? COLLATE NOCASE")
+        .get(parsed.name, parsed.tag) as { id: string } | undefined;
+      if (dup) {
+        throw new StoreError(409, "GUILD_EXISTS", "That Battalion name or tag is already taken.");
+      }
+
+      const guildId = randomUUID();
+      const now = Date.now();
+      this.db
+        .prepare("UPDATE captains SET gold = ? WHERE account_id = ?")
+        .run(profile.gold - SOCIAL.guildFoundCost, accountId);
+      this.db
+        .prepare(
+          "INSERT INTO guilds (id, name, tag, motto, leader_account_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .run(guildId, parsed.name, parsed.tag, parsed.motto, accountId, now);
+      this.db
+        .prepare(
+          "INSERT INTO guild_members (account_id, guild_id, role, joined_at) VALUES (?, ?, 'leader', ?)",
+        )
+        .run(accountId, guildId, now);
+      this.insertLogbookRow(
+        accountId,
+        "guild",
+        `Founded Battalion [${parsed.tag}] ${parsed.name} (${SOCIAL.guildFoundCost}g).`,
+      );
+      this.db.exec("COMMIT");
+      return {
+        profile: this.getProfile(accountId)!,
+        guild: this.getGuildById(guildId)!,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  listGuilds(): GuildListItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT g.id, g.name, g.tag, g.motto,
+                COUNT(DISTINCT gm.account_id) AS member_count,
+                COUNT(DISTINCT t.id) AS territories_held
+         FROM guilds g
+         LEFT JOIN guild_members gm ON gm.guild_id = g.id
+         LEFT JOIN territories t ON t.owner_guild_id = g.id
+         GROUP BY g.id
+         ORDER BY territories_held DESC, member_count DESC, g.name ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      tag: string;
+      motto: string;
+      member_count: number;
+      territories_held: number;
+    }>;
+    return rows.map(r => ({
+      id: r.id,
+      name: r.name,
+      tag: r.tag,
+      motto: r.motto,
+      memberCount: Number(r.member_count),
+      territoriesHeld: Number(r.territories_held),
+    }));
+  }
+
+  getGuildById(guildId: string): GuildInfo | null {
+    const row = this.db
+      .prepare(
+        `SELECT g.id, g.name, g.tag, g.motto, g.leader_account_id,
+                (SELECT COUNT(*) FROM territories t WHERE t.owner_guild_id = g.id) AS territories_held
+         FROM guilds g
+         WHERE g.id = ?`,
+      )
+      .get(guildId) as
+      | {
+          id: string;
+          name: string;
+          tag: string;
+          motto: string;
+          leader_account_id: string;
+          territories_held: number;
+        }
+      | undefined;
+    if (!row) return null;
+    const memberRows = this.db
+      .prepare(
+        `SELECT a.id AS account_id, a.captain_name, gm.role, c.rank, c.kills, c.xp
+         FROM guild_members gm
+         JOIN accounts a ON a.id = gm.account_id
+         JOIN captains c ON c.account_id = gm.account_id
+         WHERE gm.guild_id = ?
+         ORDER BY CASE gm.role WHEN 'leader' THEN 0 ELSE 1 END, c.xp DESC, a.captain_name ASC`,
+      )
+      .all(guildId) as Array<{
+      account_id: string;
+      captain_name: string;
+      role: "leader" | "member";
+      rank: number;
+      kills: number;
+      xp: number;
+    }>;
+    const members: GuildMemberSummary[] = memberRows.map(m => ({
+      accountId: m.account_id,
+      captainName: m.captain_name,
+      role: m.role,
+      rank: m.rank,
+      kills: m.kills,
+      xp: m.xp,
+    }));
+    return {
+      id: row.id,
+      name: row.name,
+      tag: row.tag,
+      motto: row.motto,
+      leaderAccountId: row.leader_account_id,
+      memberCount: members.length,
+      territoriesHeld: Number(row.territories_held),
+      members,
+    };
+  }
+
+  joinGuild(
+    accountId: string,
+    guildId: unknown,
+  ): { profile: CaptainProfile; guild: GuildInfo } {
+    if (typeof guildId !== "string" || guildId.length < 4) {
+      throw new StoreError(400, "INVALID_GUILD", "Unknown Battalion identifier.");
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.guildId) {
+        throw new StoreError(409, "ALREADY_IN_GUILD", "Leave your current Battalion first.");
+      }
+      const guild = this.getGuildById(guildId);
+      if (!guild) throw new StoreError(404, "NOT_FOUND", "Battalion not found.");
+      if (guild.memberCount >= SOCIAL.guildMaxMembers) {
+        throw new StoreError(
+          400,
+          "GUILD_FULL",
+          `${guild.name} already holds ${SOCIAL.guildMaxMembers} captains.`,
+        );
+      }
+      this.db
+        .prepare(
+          "INSERT INTO guild_members (account_id, guild_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+        )
+        .run(accountId, guild.id, Date.now());
+      this.insertLogbookRow(accountId, "guild", `Joined Battalion [${guild.tag}] ${guild.name}.`);
+      this.db.exec("COMMIT");
+      return {
+        profile: this.getProfile(accountId)!,
+        guild: this.getGuildById(guild.id)!,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  leaveGuild(accountId: string): CaptainProfile {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const member = this.db
+        .prepare(
+          `SELECT gm.guild_id, gm.role, g.tag, g.name
+           FROM guild_members gm
+           JOIN guilds g ON g.id = gm.guild_id
+           WHERE gm.account_id = ?`,
+        )
+        .get(accountId) as
+        | { guild_id: string; role: string; tag: string; name: string }
+        | undefined;
+      if (!member) {
+        throw new StoreError(400, "NOT_IN_GUILD", "You are not a member of any Battalion.");
+      }
+      this.db.prepare("DELETE FROM guild_members WHERE account_id = ?").run(accountId);
+      const remaining = this.db
+        .prepare(
+          `SELECT account_id FROM guild_members
+           WHERE guild_id = ?
+           ORDER BY joined_at ASC, rowid ASC`,
+        )
+        .all(member.guild_id) as Array<{ account_id: string }>;
+      if (remaining.length === 0) {
+        this.db
+          .prepare(
+            "UPDATE territories SET owner_guild_id = NULL, owner_guild_tag = NULL, owner_guild_name = NULL, captured_at = NULL WHERE owner_guild_id = ?",
+          )
+          .run(member.guild_id);
+        this.db.prepare("DELETE FROM guilds WHERE id = ?").run(member.guild_id);
+      } else if (member.role === "leader") {
+        const nextLeaderId = remaining[0].account_id;
+        this.db
+          .prepare("UPDATE guild_members SET role = 'leader' WHERE account_id = ?")
+          .run(nextLeaderId);
+        this.db
+          .prepare("UPDATE guilds SET leader_account_id = ? WHERE id = ?")
+          .run(nextLeaderId, member.guild_id);
+      }
+      this.insertLogbookRow(accountId, "guild", `Left Battalion [${member.tag}] ${member.name}.`);
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getTerritories(): TerritoryInfo[] {
+    const rows = this.db
+      .prepare("SELECT * FROM territories ORDER BY map_id ASC, name ASC")
+      .all() as Array<{
+      id: string;
+      map_id: string;
+      name: string;
+      owner_guild_id: string | null;
+      owner_guild_tag: string | null;
+      owner_guild_name: string | null;
+      captured_at: number | null;
+    }>;
+    return rows.map(r => ({
+      id: r.id,
+      mapId: isValidMapId(r.map_id) ? r.map_id : "2-1",
+      name: r.name,
+      ownerGuildId: r.owner_guild_id,
+      ownerGuildTag: r.owner_guild_tag,
+      ownerGuildName: r.owner_guild_name,
+      capturedAt: r.captured_at,
+    }));
+  }
+
+  getTerritory(id: string): TerritoryInfo | null {
+    const r = this.db.prepare("SELECT * FROM territories WHERE id = ?").get(id) as
+      | {
+          id: string;
+          map_id: string;
+          name: string;
+          owner_guild_id: string | null;
+          owner_guild_tag: string | null;
+          owner_guild_name: string | null;
+          captured_at: number | null;
+        }
+      | undefined;
+    if (!r) return null;
+    return {
+      id: r.id,
+      mapId: isValidMapId(r.map_id) ? r.map_id : "2-1",
+      name: r.name,
+      ownerGuildId: r.owner_guild_id,
+      ownerGuildTag: r.owner_guild_tag,
+      ownerGuildName: r.owner_guild_name,
+      capturedAt: r.captured_at,
+    };
+  }
+
+  setTerritoryOwner(
+    territoryId: string,
+    mapId: MapId,
+    name: string,
+    guildId: string,
+    guildTag: string,
+    guildName: string,
+  ): TerritoryInfo {
+    const capturedAt = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO territories (id, map_id, name, owner_guild_id, owner_guild_tag, owner_guild_name, captured_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           owner_guild_id = excluded.owner_guild_id,
+           owner_guild_tag = excluded.owner_guild_tag,
+           owner_guild_name = excluded.owner_guild_name,
+           captured_at = excluded.captured_at`,
+      )
+      .run(territoryId, mapId, name, guildId, guildTag, guildName, capturedAt);
+    return {
+      id: territoryId,
+      mapId,
+      name,
+      ownerGuildId: guildId,
+      ownerGuildTag: guildTag,
+      ownerGuildName: guildName,
+      capturedAt,
+    };
+  }
+
+  doesGuildHoldTerritory(guildId: string): boolean {
+    if (!guildId) return false;
+    const row = this.db
+      .prepare("SELECT 1 AS ok FROM territories WHERE owner_guild_id = ? LIMIT 1")
+      .get(guildId) as { ok: number } | undefined;
+    return Boolean(row);
+  }
+
+  postGlobalChat(
+    senderName: string,
+    guildTag: string,
+    mapCode: string,
+    text: string,
+  ): ChatMessage {
+    const id = randomUUID();
+    const createdAt = Date.now();
+    const safeText = text.slice(0, SOCIAL.chatMaxLength);
+    this.db
+      .prepare(
+        "INSERT INTO global_chat (id, sender_name, guild_tag, map_code, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, senderName, guildTag, mapCode, safeText, createdAt);
+    this.db
+      .prepare(
+        `DELETE FROM global_chat
+         WHERE id NOT IN (
+           SELECT id FROM global_chat ORDER BY created_at DESC, rowid DESC LIMIT 100
+         )`,
+      )
+      .run();
+    return {
+      id,
+      channel: "global",
+      senderName,
+      guildTag,
+      mapCode,
+      text: safeText,
+      createdAt,
+    };
+  }
+
+  getGlobalChat(limit = 40): ChatMessage[] {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT id, sender_name, guild_tag, map_code, text, created_at
+         FROM global_chat
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(safeLimit) as Array<{
+      id: string;
+      sender_name: string;
+      guild_tag: string;
+      map_code: string;
+      text: string;
+      created_at: number;
+    }>;
+    return rows.reverse().map(r => ({
+      id: r.id,
+      channel: "global",
+      senderName: r.sender_name,
+      guildTag: r.guild_tag,
+      mapCode: r.map_code,
+      text: r.text,
+      createdAt: r.created_at,
+    }));
+  }
+
+  getLeaderboard(): LeaderboardSnapshot {
+    const captainRows = this.db
+      .prepare(
+        `SELECT a.captain_name, g.tag AS guild_tag, c.rank, c.active_ship_id, c.kills, c.xp, c.gold
+         FROM captains c
+         JOIN accounts a ON a.id = c.account_id
+         LEFT JOIN guild_members gm ON gm.account_id = a.id
+         LEFT JOIN guilds g ON g.id = gm.guild_id
+         ORDER BY c.xp DESC, c.kills DESC, c.gold DESC, a.captain_name ASC
+         LIMIT ?`,
+      )
+      .all(SOCIAL.leaderboardLimit) as Array<{
+      captain_name: string;
+      guild_tag: string | null;
+      rank: number;
+      active_ship_id: string;
+      kills: number;
+      xp: number;
+      gold: number;
+    }>;
+    const captains: LeaderboardCaptain[] = captainRows.map((r, i) => ({
+      rankPosition: i + 1,
+      captainName: r.captain_name,
+      guildTag: r.guild_tag ?? null,
+      rank: r.rank,
+      activeShipId: r.active_ship_id in SHIP_HULLS ? (r.active_ship_id as ShipHullId) : "ship_cutter",
+      kills: r.kills,
+      xp: r.xp,
+      gold: r.gold,
+    }));
+
+    const guildRows = this.db
+      .prepare(
+        `SELECT g.name, g.tag,
+                COUNT(DISTINCT gm.account_id) AS member_count,
+                COUNT(DISTINCT t.id) AS territories_held,
+                COALESCE(SUM(c.kills), 0) AS total_kills,
+                COALESCE(SUM(c.xp), 0) AS total_xp
+         FROM guilds g
+         LEFT JOIN guild_members gm ON gm.guild_id = g.id
+         LEFT JOIN captains c ON c.account_id = gm.account_id
+         LEFT JOIN territories t ON t.owner_guild_id = g.id
+         GROUP BY g.id
+         ORDER BY territories_held DESC, total_kills DESC, total_xp DESC, g.name ASC
+         LIMIT ?`,
+      )
+      .all(SOCIAL.leaderboardLimit) as Array<{
+      name: string;
+      tag: string;
+      member_count: number;
+      territories_held: number;
+      total_kills: number;
+      total_xp: number;
+    }>;
+    const guilds: LeaderboardGuild[] = guildRows.map((r, i) => ({
+      rankPosition: i + 1,
+      name: r.name,
+      tag: r.tag,
+      memberCount: Number(r.member_count),
+      territoriesHeld: Number(r.territories_held),
+      totalKills: Number(r.total_kills),
+      totalXp: Number(r.total_xp),
+    }));
+
+    return { captains, guilds, territories: this.getTerritories() };
   }
 
   close(): void {

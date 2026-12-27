@@ -695,7 +695,8 @@ dd {
   font-size: 13px;
 }
 
-.harbor-tabs .tab-active {
+.harbor-tabs .tab-active,
+.harbor-tabs .tab-active:hover:enabled {
   background: #403024;
   color: #f3d48e;
   border-color: #403024;
@@ -861,5 +862,240 @@ footer {
   aside {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+}
+
+/* Milestone 5: Social, Battalions, Territory, Announcements & Sea Radio */
+.territory-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid #d8b46f;
+  background: rgba(216, 180, 111, 0.2);
+  color: #f7de9e;
+  letter-spacing: 0.02em;
+}
+
+.sector-announcement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border-top: 1px solid rgba(216, 180, 111, 0.45);
+  border-bottom: 1px solid rgba(216, 180, 111, 0.45);
+}
+
+.sector-event {
+  background: #5b2b20;
+  color: #ffe9d6;
+}
+
+.sector-territory {
+  background: #1f4c3d;
+  color: #e6ffef;
+}
+
+.announce-dismiss {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 12px;
+  background: rgba(242, 232, 210, 0.16);
+  border: 1px solid rgba(242, 232, 210, 0.55);
+  color: inherit;
+}
+
+.panel-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.social-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.social-list li {
+  padding: 10px 12px;
+  border: 1px solid #d3c5a8;
+  background: #f5ecda;
+  display: grid;
+  gap: 4px;
+}
+
+.social-list-row {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.social-list-row span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.log-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.log-time {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.log-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border: 1px solid #8a734b;
+  background: #e8ddc7;
+  color: var(--ink);
+}
+
+.log-combat {
+  background: #f2d5ce;
+  border-color: #a85240;
+}
+
+.log-boarding {
+  background: #f4e4bd;
+  border-color: #9e7929;
+}
+
+.log-territory {
+  background: #cee9da;
+  border-color: #367855;
+}
+
+.log-event {
+  background: #eed0c4;
+  border-color: #b54128;
+}
+
+.log-guild {
+  background: #d3e1e8;
+  border-color: #3d6d82;
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.harbor-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.harbor-table th,
+.harbor-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #d3c5a8;
+  white-space: nowrap;
+}
+
+.harbor-table th {
+  font-weight: 700;
+  color: var(--walnut);
+  background: #e8ddc7;
+}
+
+.harbor-form textarea {
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--brass);
+  background: #fbf6ea;
+  color: var(--ink);
+  resize: vertical;
+  width: 100%;
+}
+
+.chat-messages {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid #c5b493;
+  background: #f5ecda;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.chat-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.chat-line {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.chat-ch {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border: 1px solid #8c7a58;
+  background: #e8ddc7;
+  color: var(--ink);
+}
+
+.chat-global {
+  background: #d3e5e8;
+  border-color: #3f7580;
+}
+
+.chat-form {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.chat-form select,
+.chat-form input {
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--brass);
+  background: #fbf6ea;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.chat-form button {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .chat-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -115,7 +115,7 @@ export class ModelRegistry {
 
   cloneNpcAsset(prototype: THREE.Group, tier: number): ClonedAsset {
     const group = prototype.clone(true);
-    group.scale.setScalar(tier >= 2 ? 1.08 : 0.88);
+    group.scale.setScalar(tier >= 3 ? 1.22 : tier >= 2 ? 1.08 : 0.88);
     const ownedMaterials: THREE.Material[] = [];
 
     group.traverse(child => {
@@ -130,14 +130,14 @@ export class ModelRegistry {
       if (isPennant && !Array.isArray(child.material)) {
         const mat = child.material.clone();
         if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.color.setHex(tier >= 2 ? 0xc93b2b : 0xd68c3a);
+          mat.color.setHex(tier >= 3 ? 0xff4028 : tier >= 2 ? 0xc93b2b : 0xd68c3a);
         }
         child.material = mat;
         ownedMaterials.push(mat);
       } else if (isTrim && !Array.isArray(child.material)) {
         const mat = child.material.clone();
         if (mat instanceof THREE.MeshStandardMaterial) {
-          mat.color.setHex(tier >= 2 ? 0x3b3332 : 0x7a6552);
+          mat.color.setHex(tier >= 3 ? 0xe0b450 : tier >= 2 ? 0x3b3332 : 0x7a6552);
         }
         child.material = mat;
         ownedMaterials.push(mat);

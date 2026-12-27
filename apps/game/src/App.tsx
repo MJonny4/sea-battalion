@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Client, type Room } from "@colyseus/sdk";
 import {
   AMMO_CATALOG,
@@ -15,6 +15,8 @@ import {
   safeHarborAt,
   type AmmoTypeId,
   type CaptainProfile,
+  type ChatChannel,
+  type ChatMessage,
   type CombatEvent,
   type CombatMode,
   type CommandError,
@@ -22,16 +24,22 @@ import {
   type Point,
   type PortalTransferEvent,
   type SeaState,
+  type SectorAnnouncement,
 } from "@seebataillon/shared";
-import { HarborPortal } from "./HarborPortal";
+import { seaAudio } from "./audio";
 import { Minimap, type MinimapContact } from "./Minimap";
 import { SeaChart } from "./SeaChart";
+
+const HarborPortal = lazy(() =>
+  import("./HarborPortal").then(m => ({ default: m.HarborPortal })),
+);
 
 export type GameRoom = Room<unknown, SeaState>;
 
 interface Captain extends Point {
   id: string;
   name: string;
+  guildTag: string;
   shipAssetId: string;
   destinationX: number;
   destinationY: number;
@@ -91,6 +99,18 @@ export function App() {
   const [npcs, setNpcs] = useState<NpcSummary[]>([]);
   const [monsters, setMonsters] = useState<MonsterSummary[]>([]);
   const [glitters, setGlitters] = useState<GlitterSummary[]>([]);
+  const [muted, setMuted] = useState(() => seaAudio.isMuted());
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatChannel, setChatChannel] = useState<ChatChannel>("sector");
+  const [chatInput, setChatInput] = useState("");
+  const [announcement, setAnnouncement] = useState<SectorAnnouncement | null>(null);
+  const [territoryStatus, setTerritoryStatus] = useState<{
+    ownerTag: string;
+    ownerName: string;
+    progress: number;
+    contenderTag: string;
+  }>({ ownerTag: "", ownerName: "", progress: 0, contenderTag: "" });
+  const announcementTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connected = phase === "connected";
   const activeMap = MAPS[activeMapId] ?? MAPS["1-1"];
   const own = captains.find(captain => captain.id === room.current?.sessionId);
@@ -119,6 +139,7 @@ export function App() {
     void refreshProfile(null);
     return () => {
       generation.current++;
+      if (announcementTimer.current) clearTimeout(announcementTimer.current);
       const active = room.current;
       room.current = null;
       void active?.leave().catch(() => {});
@@ -165,10 +186,17 @@ export function App() {
           if (isValidMapId(active.state.mapId)) {
             setActiveMapId(active.state.mapId);
           }
+          setTerritoryStatus({
+            ownerTag: active.state.territoryOwnerTag ?? "",
+            ownerName: active.state.territoryOwnerName ?? "",
+            progress: active.state.territoryProgress ?? 0,
+            contenderTag: active.state.territoryContenderTag ?? "",
+          });
           setCaptains(
             [...active.state.ships].map(([id, ship]) => ({
               id,
               name: ship.name,
+              guildTag: ship.guildTag ?? "",
               shipAssetId: ship.shipAssetId,
               x: ship.x,
               y: ship.y,
@@ -261,6 +289,29 @@ export function App() {
           const opts = { ...lastAuthOptions.current, fromMapId: ev.fromMapId };
           void launchSea(opts, ev.targetMapId);
         });
+        active.onMessage("chatMessage", (msg: ChatMessage) => {
+          if (room.current !== active) return;
+          setChatMessages(prev => [...prev.slice(-59), msg]);
+        });
+        active.onMessage("sectorAnnouncement", (notice: SectorAnnouncement) => {
+          if (room.current !== active) return;
+          setAnnouncement(notice);
+          seaAudio.playAnnouncement();
+          if (announcementTimer.current) clearTimeout(announcementTimer.current);
+          announcementTimer.current = setTimeout(() => setAnnouncement(null), 12_000);
+        });
+        void fetch("/api/harbor/chat")
+          .then(res => (res.ok ? res.json() : null))
+          .then((data: { messages?: ChatMessage[] } | null) => {
+            if (room.current === active && Array.isArray(data?.messages)) {
+              setChatMessages(prev => {
+                const seen = new Set(prev.map(m => m.id));
+                const merged = [...data.messages!.filter(m => !seen.has(m.id)), ...prev];
+                return merged.slice(-60);
+              });
+            }
+          })
+          .catch(() => {});
         update();
       } catch {
         if (generation.current === version) {
@@ -377,6 +428,20 @@ export function App() {
     active.send("setRepair", { active: !ship.repairing });
     setError("");
   }, []);
+
+  function submitChat(event: FormEvent) {
+    event.preventDefault();
+    const active = room.current;
+    const text = chatInput.trim();
+    if (!active || !text) return;
+    active.send("sendChat", { channel: chatChannel, text });
+    setChatInput("");
+    setError("");
+  }
+
+  function handleToggleAudio() {
+    setMuted(seaAudio.toggleMute());
+  }
 
   function sailCoordinates(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -523,7 +588,17 @@ export function App() {
               setView("harbor");
             }}
           >
-            {profile ? `Harbor Portal (${profile.captainName})` : "Harbor Portal"}
+            {profile
+              ? `Harbor Portal (${profile.captainName}${profile.unreadMessages > 0 ? ` · ${profile.unreadMessages} Mail` : ""})`
+              : "Harbor Portal"}
+          </button>
+          <button
+            type="button"
+            id="audio-toggle"
+            aria-pressed={muted}
+            onClick={handleToggleAudio}
+          >
+            {muted ? "Sound: Muted" : "Sound: On"}
           </button>
         </nav>
         <p className="connection" role="status">
@@ -538,22 +613,30 @@ export function App() {
       </header>
       <main id="main">
         {view === "harbor" ? (
-          <HarborPortal
-            profile={profile}
-            token={authToken}
-            busy={phase !== "idle"}
-            onAuth={(tok, prof) => {
-              setAuthToken(tok);
-              setProfile(prof);
-            }}
-            onProfileChange={setProfile}
-            onLogout={logout}
-            onSetSail={() => {
-              if (authToken && profile) {
-                void launchSea({ token: authToken }, profile.currentMapId ?? "1-1");
-              }
-            }}
-          />
+          <Suspense
+            fallback={
+              <section className="harbor-panel">
+                <p>Loading Harbor…</p>
+              </section>
+            }
+          >
+            <HarborPortal
+              profile={profile}
+              token={authToken}
+              busy={phase !== "idle"}
+              onAuth={(tok, prof) => {
+                setAuthToken(tok);
+                setProfile(prof);
+              }}
+              onProfileChange={setProfile}
+              onLogout={logout}
+              onSetSail={() => {
+                if (authToken && profile) {
+                  void launchSea({ token: authToken }, profile.currentMapId ?? "1-1");
+                }
+              }}
+            />
+          </Suspense>
         ) : (
           <>
             <section className="session-bar" aria-label="Captain session">
@@ -630,9 +713,34 @@ export function App() {
                     >
                       {activeMap.pvpMode === "full" ? "Contested · Full PvP" : "Coastal PvE"}
                     </span>
+                    {activeMap.territory && (
+                      <span id="territory-status" className="territory-badge">
+                        {territoryStatus.progress > 0 && territoryStatus.contenderTag
+                          ? `Capturing [${territoryStatus.contenderTag}] ${Math.round(territoryStatus.progress * 100)}%`
+                          : territoryStatus.ownerTag
+                            ? `Beacon: [${territoryStatus.ownerTag}]`
+                            : "Beacon: Unclaimed"}
+                      </span>
+                    )}
                     <span id="sector-code">Sector {activeMap.code}</span>
                   </div>
                 </div>
+                {announcement && (
+                  <div
+                    id="sector-announcement"
+                    className={`sector-announcement sector-${announcement.kind}`}
+                    role="status"
+                  >
+                    <span>{announcement.message}</span>
+                    <button
+                      type="button"
+                      className="announce-dismiss"
+                      onClick={() => setAnnouncement(null)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
                 <SeaChart
                   room={room}
                   combatEvents={combatEvents}
@@ -963,6 +1071,7 @@ export function App() {
                           data-y={Math.round(captain.y)}
                         >
                           <strong>
+                            {captain.guildTag ? `[${captain.guildTag}] ` : ""}
                             {captain.name}
                             {captain.id === own?.id ? " (you)" : ""}
                           </strong>
@@ -974,6 +1083,52 @@ export function App() {
                     </ul>
                   )}
                 </section>
+                {connected && (
+                  <section id="chat-panel" aria-labelledby="chat-heading">
+                    <h2 id="chat-heading">Sea Radio</h2>
+                    <ul id="chat-messages" className="chat-messages" aria-live="polite">
+                      {chatMessages.length === 0 ? (
+                        <li className="chat-empty">Channel quiet. Hail nearby captains.</li>
+                      ) : (
+                        chatMessages.map(msg => (
+                          <li key={msg.id} className="chat-line">
+                            <span className={`chat-ch chat-${msg.channel}`}>
+                              {msg.channel === "global" ? "Global" : msg.mapCode}
+                            </span>{" "}
+                            <strong>
+                              {msg.guildTag ? `[${msg.guildTag}] ` : ""}
+                              {msg.senderName}:
+                            </strong>{" "}
+                            <span>{msg.text}</span>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                    <form className="chat-form" onSubmit={submitChat}>
+                      <select
+                        id="chat-channel"
+                        aria-label="Chat channel"
+                        value={chatChannel}
+                        onChange={e => setChatChannel(e.target.value as ChatChannel)}
+                      >
+                        <option value="sector">Sector</option>
+                        <option value="global">Global</option>
+                      </select>
+                      <input
+                        id="chat-input"
+                        type="text"
+                        value={chatInput}
+                        onChange={e => setChatInput(e.target.value)}
+                        maxLength={200}
+                        placeholder="Transmit signal…"
+                        aria-label="Chat message"
+                      />
+                      <button id="chat-send" type="submit">
+                        Send
+                      </button>
+                    </form>
+                  </section>
+                )}
               </aside>
             </div>
           </>

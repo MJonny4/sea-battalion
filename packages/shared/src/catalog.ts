@@ -447,6 +447,10 @@ export interface CaptainProfile {
   equipment: EquippedGear;
   activeQuest: QuestProgress | null;
   completedQuests: QuestId[];
+  guildId: string | null;
+  guildTag: string | null;
+  guildName: string | null;
+  unreadMessages: number;
 }
 
 export interface ComputedShipStats {

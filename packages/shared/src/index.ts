@@ -200,6 +200,8 @@ export {
   type MapId,
   type PvpMode,
   type MapPortal,
+  type TerritoryOutpost,
+  type EventBossSpawn,
   type MapNpcSpawn,
   type MapMonsterSpawn,
   type SeaMapDefinition,
@@ -242,6 +244,26 @@ export {
   type CaptainProfile,
   type ComputedShipStats,
 } from "./catalog.js";
+export {
+  SOCIAL,
+  EVENT_BOSS,
+  validateChatMessage,
+  validateGuildCreate,
+  validatePrivateMessage,
+  type ChatChannel,
+  type ChatMessage,
+  type LogbookCategory,
+  type LogbookEntry,
+  type PrivateMessage,
+  type GuildMemberSummary,
+  type GuildInfo,
+  type GuildListItem,
+  type TerritoryInfo,
+  type LeaderboardCaptain,
+  type LeaderboardGuild,
+  type LeaderboardSnapshot,
+  type SectorAnnouncement,
+} from "./social.js";
 export interface CommandError {
   code:
     | "INVALID_DESTINATION"
@@ -250,6 +272,8 @@ export interface CommandError {
     | "INVALID_REPAIR"
     | "INVALID_AMMO"
     | "INVALID_PORTAL"
+    | "INVALID_CHAT"
+    | "CHAT_COOLDOWN"
     | "NO_AMMO"
     | "SAFE_HARBOR"
     | "PVP_PROTECTED"

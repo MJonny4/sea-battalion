@@ -3,11 +3,13 @@ import { WebSocketTransport } from "@colyseus/ws-transport";
 import express from "express";
 import { fileURLToPath } from "node:url";
 import { GameStore } from "./db.ts";
-import { createHarborRouter } from "./harborRoutes.ts";
+import { createHarborRouter, type HarborRouterOptions } from "./harborRoutes.ts";
 import { SeaRoom } from "./SeaRoom.ts";
 
 export interface GameServerOptions {
   dbPath?: string;
+  rateLimit?: HarborRouterOptions["rateLimit"];
+  eventBossDelayMs?: number;
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
@@ -32,14 +34,18 @@ export function createGameServer(options: GameServerOptions = {}) {
       app.get("/healthz", (_request, response) =>
         response.set("Cache-Control", "no-store").json({ status: "ok" }),
       );
-      app.use("/api", createHarborRouter(store));
+      app.use("/api", createHarborRouter(store, { rateLimit: options.rateLimit }));
       app.use(express.static(fileURLToPath(new URL("../../game/dist/", import.meta.url))));
     },
   });
 
   server.define("sea", SeaRoom, { store, mapId: "1-1" });
   server.define("sea_1-2", SeaRoom, { store, mapId: "1-2" });
-  server.define("sea_2-1", SeaRoom, { store, mapId: "2-1" });
+  server.define("sea_2-1", SeaRoom, {
+    store,
+    mapId: "2-1",
+    eventBossDelayMs: options.eventBossDelayMs,
+  });
 
   const originalShutdown = server.gracefullyShutdown.bind(server);
   server.gracefullyShutdown = async (errOrExit?: boolean, err?: Error) => {

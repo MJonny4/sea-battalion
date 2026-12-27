@@ -4,6 +4,7 @@ import { schema, t, type SchemaType } from "@colyseus/schema";
 export const Ship = schema({
   name: t.string().default(""),
   shipAssetId: t.string().default("ship_cutter"),
+  guildTag: t.string().default(""),
   x: t.number().default(200),
   y: t.number().default(500),
   destinationX: t.number().default(200),
@@ -70,6 +71,10 @@ export type Glitter = SchemaType<typeof Glitter>;
 export const SeaState = schema({
   mapId: t.string().default("1-1"),
   pvpMode: t.string().default("none"),
+  territoryOwnerTag: t.string().default(""),
+  territoryOwnerName: t.string().default(""),
+  territoryProgress: t.number().default(0),
+  territoryContenderTag: t.string().default(""),
   ships: t.map(Ship),
   npcs: t.map(NpcShip),
   monsters: t.map(SeaMonster),

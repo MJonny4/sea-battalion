@@ -14,6 +14,7 @@ import {
   type Point,
 } from "@seebataillon/shared";
 import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
+import { seaAudio } from "./audio";
 import type { GameRoom } from "./App";
 
 const MIN_ZOOM = 1.0;
@@ -42,6 +43,7 @@ interface ShipView {
   lastHp: number;
   lastMaxHp: number;
   name: string;
+  guildTag: string;
 }
 
 interface NpcView {
@@ -53,6 +55,7 @@ interface NpcView {
   labelMaterial: THREE.SpriteMaterial;
   modelMaterials: THREE.Material[];
   usingGlb: boolean;
+  assetId: ModelAssetId;
   tier: number;
   name: string;
   phase: number;
@@ -712,11 +715,29 @@ export function SeaChart({
     let mapTextures: THREE.Texture[] = [];
     const islandGroups = new Map<string, { root: THREE.Group; fallback: THREE.Mesh; loaded: boolean }>();
     const portalRings: THREE.Mesh[] = [];
+    let territoryRingMat: THREE.MeshBasicMaterial | null = null;
+    let territoryLanternMat: THREE.MeshStandardMaterial | null = null;
+    let territoryLabelSprite: THREE.Sprite | null = null;
+    let territoryLabelTex: THREE.CanvasTexture | null = null;
+    let territoryLabelMat: THREE.SpriteMaterial | null = null;
+    let lastTerritoryLabelText = "";
 
     function clearMapScenery() {
       while (mapGroup.children.length > 0) mapGroup.remove(mapGroup.children[0]);
       islandGroups.clear();
       portalRings.length = 0;
+      territoryRingMat = null;
+      territoryLanternMat = null;
+      territoryLabelSprite = null;
+      if (territoryLabelTex) {
+        territoryLabelTex.dispose();
+        territoryLabelTex = null;
+      }
+      if (territoryLabelMat) {
+        territoryLabelMat.dispose();
+        territoryLabelMat = null;
+      }
+      lastTerritoryLabelText = "";
       for (const geo of mapGeometries) geo.dispose();
       for (const mat of mapMaterials) mat.dispose();
       for (const tex of mapTextures) tex.dispose();
@@ -842,6 +863,68 @@ export function SeaChart({
         mapTextures.push(labelTex);
         mapGroup.add(root);
       }
+
+      if (mapDef.territory) {
+        const t = mapDef.territory;
+        const root = new THREE.Group();
+        root.position.set(t.x, 0, t.y);
+
+        const capGeo = new THREE.RingGeometry(t.captureRadius - 5, t.captureRadius, 56);
+        capGeo.rotateX(-Math.PI / 2);
+        territoryRingMat = new THREE.MeshBasicMaterial({
+          color: 0xf1d082,
+          transparent: true,
+          opacity: 0.7,
+          side: THREE.DoubleSide,
+        });
+        const capRing = new THREE.Mesh(capGeo, territoryRingMat);
+        capRing.position.y = 0.52;
+        root.add(capRing);
+
+        const baseGeo = new THREE.CylinderGeometry(14, 18, 12, 8);
+        const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b6458, roughness: 0.85 });
+        const base = new THREE.Mesh(baseGeo, baseMat);
+        base.position.y = 5;
+        root.add(base);
+
+        const towerGeo = new THREE.CylinderGeometry(6, 10, 34, 8);
+        const towerMat = new THREE.MeshStandardMaterial({
+          color: 0xb89352,
+          roughness: 0.45,
+          metalness: 0.55,
+        });
+        const tower = new THREE.Mesh(towerGeo, towerMat);
+        tower.position.y = 26;
+        root.add(tower);
+
+        const lanternGeo = new THREE.SphereGeometry(7.5, 12, 12);
+        territoryLanternMat = new THREE.MeshStandardMaterial({
+          color: 0xf7de9e,
+          emissive: 0xd49a2a,
+          emissiveIntensity: 0.9,
+          roughness: 0.25,
+        });
+        const lantern = new THREE.Mesh(lanternGeo, territoryLanternMat);
+        lantern.position.y = 46;
+        root.add(lantern);
+
+        const initialText = `${t.name} · Unclaimed`;
+        lastTerritoryLabelText = initialText;
+        territoryLabelTex = createLabelTexture(initialText, "harbor");
+        territoryLabelMat = new THREE.SpriteMaterial({
+          map: territoryLabelTex,
+          depthTest: false,
+        });
+        territoryLabelSprite = new THREE.Sprite(territoryLabelMat);
+        applyLabelScale(territoryLabelSprite, territoryLabelTex, 26);
+        territoryLabelSprite.position.set(0, 70, 0);
+        territoryLabelSprite.renderOrder = 12;
+        root.add(territoryLabelSprite);
+
+        mapGeometries.push(capGeo, baseGeo, towerGeo, lanternGeo);
+        mapMaterials.push(territoryRingMat, baseMat, towerMat, territoryLanternMat);
+        mapGroup.add(root);
+      }
     }
 
     const registry = new ModelRegistry();
@@ -938,6 +1021,16 @@ export function SeaChart({
       return "ship_cutter";
     }
 
+    function toNpcAssetId(raw: string): ModelAssetId {
+      if (raw === "ship_frigate") return "ship_frigate";
+      return "npc_raider";
+    }
+
+    function formatShipLabel(name: string, guildTag: string, own: boolean): string {
+      const prefix = guildTag ? `[${guildTag}] ` : "";
+      return `${prefix}${name}${own ? " · You" : ""}`;
+    }
+
     function attachShipModel(view: ShipView, prototype: THREE.Group, assetId: ModelAssetId) {
       const { group, ownedMaterials } = registry.cloneShipAsset(prototype, view.own);
       view.root.remove(view.hull);
@@ -974,6 +1067,7 @@ export function SeaChart({
 
     function createShipView(
       name: string,
+      guildTag: string,
       own: boolean,
       x: number,
       z: number,
@@ -998,7 +1092,7 @@ export function SeaChart({
       const hull = createBlockoutHull(own ? "own" : "other");
       root.add(hull);
 
-      const displayText = `${name}${own ? " · You" : ""}`;
+      const displayText = formatShipLabel(name, guildTag, own);
       const labelTexture = createLabelTexture(
         displayText,
         own ? "own" : "other",
@@ -1030,6 +1124,7 @@ export function SeaChart({
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
         name,
+        guildTag,
       };
       const cachedShip = registry.getCached(assetId);
       if (cachedShip) attachShipModel(view, cachedShip, assetId);
@@ -1038,6 +1133,7 @@ export function SeaChart({
 
     function createNpcView(
       name: string,
+      assetId: ModelAssetId,
       tier: number,
       aggressive: boolean,
       x: number,
@@ -1056,21 +1152,23 @@ export function SeaChart({
         aggroRingGeo,
         aggressive ? aggroRingMat : passiveNpcRingMat,
       );
+      if (tier >= 3) hostileRing.scale.set(1.55, 1.55, 1);
       hostileRing.position.y = 0.4;
       root.add(hostileRing);
 
       const hull = createBlockoutHull("npc");
       root.add(hull);
 
+      const displayName = tier >= 3 ? `[EVENT] ${name}` : name;
       const labelTexture = createLabelTexture(
-        name,
+        displayName,
         aggressive ? "npc_aggro" : "npc",
         maxHp > 0 ? hp / maxHp : 1,
       );
       const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
-      applyLabelScale(label, labelTexture, 28);
-      label.position.set(0, 58, 0);
+      applyLabelScale(label, labelTexture, tier >= 3 ? 32 : 28);
+      label.position.set(0, tier >= 3 ? 68 : 58, 0);
       label.renderOrder = 10;
       root.add(label);
 
@@ -1085,15 +1183,16 @@ export function SeaChart({
         labelMaterial,
         modelMaterials: [],
         usingGlb: false,
+        assetId,
         tier,
-        name,
+        name: displayName,
         phase: entityCounter++ * 1.3,
         yaw: Math.PI / 2,
         wakeTimer: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
       };
-      const cached = registry.getCached("npc_raider");
+      const cached = registry.getCached(assetId);
       if (cached) attachNpcModel(view, cached);
       return view;
     }
@@ -1177,12 +1276,17 @@ export function SeaChart({
             attachShipModel(view, proto, shipAsset);
           }
         }
+        for (const view of npcViews.values()) {
+          if (view.assetId === shipAsset && !view.usingGlb) {
+            attachNpcModel(view, proto);
+          }
+        }
       });
     }
     void registry.load("npc_raider").then(proto => {
       if (!active || !proto) return;
       for (const view of npcViews.values()) {
-        if (!view.usingGlb) attachNpcModel(view, proto);
+        if (view.assetId === "npc_raider" && !view.usingGlb) attachNpcModel(view, proto);
       }
     });
     void registry.load("monster_serpent").then(proto => {
@@ -1321,6 +1425,8 @@ export function SeaChart({
           if (ev.type === "shot") {
             spawnProjectile(ev.weapon, ev.fromX, ev.fromY, ev.toX, ev.toY);
             spawnSplash(ev.toX, ev.toY, "hit");
+            if (ev.weapon === "harpoon") seaAudio.playHarpoon();
+            else seaAudio.playCannon();
             spawnPopup(
               ev.toX,
               ev.toY,
@@ -1329,6 +1435,7 @@ export function SeaChart({
             );
           } else if (ev.type === "board") {
             spawnSplash(ev.toX, ev.toY, "loot");
+            seaAudio.playBoard();
             spawnPopup(
               ev.toX,
               ev.toY,
@@ -1338,9 +1445,11 @@ export function SeaChart({
             );
           } else if (ev.type === "loot") {
             spawnSplash(ev.x, ev.y, "loot");
+            seaAudio.playLoot();
             const msg = ev.xp > 0 ? `+${ev.gold}g · +${ev.xp} XP` : `+${ev.gold}g`;
             spawnPopup(ev.x, ev.y, msg, "#f7d469", 52);
           } else if (ev.type === "repair") {
+            seaAudio.playRepair();
             spawnPopup(ev.x, ev.y, `+${ev.healed} HP`, "#7ce087", 54);
           } else if (ev.type === "respawn") {
             spawnSplash(ev.x, ev.y, "hit");
@@ -1357,6 +1466,30 @@ export function SeaChart({
       }
       const portalPulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
       for (const ring of portalRings) ring.scale.set(portalPulse, portalPulse, 1);
+
+      const mapTerritory = MAPS[activeMapId].territory;
+      if (mapTerritory && state && territoryLabelSprite && territoryLabelMat && territoryRingMat && territoryLanternMat) {
+        const ownerText = state.territoryOwnerTag
+          ? `[${state.territoryOwnerTag}] ${state.territoryOwnerName}`
+          : "Unclaimed";
+        const pct = Math.round((state.territoryProgress ?? 0) * 100);
+        const capText =
+          pct > 0 && state.territoryContenderTag
+            ? ` · [${state.territoryContenderTag}] ${pct}%`
+            : "";
+        const nextText = `${mapTerritory.name} · ${ownerText}${capText}`;
+        if (nextText !== lastTerritoryLabelText) {
+          lastTerritoryLabelText = nextText;
+          if (territoryLabelTex) territoryLabelTex.dispose();
+          territoryLabelTex = createLabelTexture(nextText, "harbor");
+          territoryLabelMat.map = territoryLabelTex;
+          territoryLabelMat.needsUpdate = true;
+          applyLabelScale(territoryLabelSprite, territoryLabelTex, 26);
+        }
+        const ringColor = pct > 0 ? 0xff9b4a : state.territoryOwnerTag ? 0x6fd47b : 0xf1d082;
+        territoryRingMat.color.setHex(ringColor);
+        territoryLanternMat.emissive.setHex(ringColor);
+      }
 
       const ships = state?.ships;
       const npcs = state?.npcs;
@@ -1399,6 +1532,7 @@ export function SeaChart({
           if (!view) {
             view = createShipView(
               ship.name,
+              ship.guildTag ?? "",
               own,
               ship.x,
               ship.y,
@@ -1413,12 +1547,18 @@ export function SeaChart({
             if (proto) attachShipModel(view, proto, desiredAsset);
           }
 
-          if (Math.round(ship.hp) !== view.lastHp || Math.round(ship.maxHp) !== view.lastMaxHp) {
+          const currentTag = ship.guildTag ?? "";
+          if (
+            Math.round(ship.hp) !== view.lastHp ||
+            Math.round(ship.maxHp) !== view.lastMaxHp ||
+            currentTag !== view.guildTag
+          ) {
             view.lastHp = Math.round(ship.hp);
             view.lastMaxHp = Math.round(ship.maxHp);
+            view.guildTag = currentTag;
             view.labelTexture.dispose();
             view.labelTexture = createLabelTexture(
-              `${view.name}${own ? " · You" : ""}`,
+              formatShipLabel(view.name, view.guildTag, own),
               own ? "own" : "other",
               ship.maxHp > 0 ? ship.hp / ship.maxHp : 1,
             );
@@ -1477,6 +1617,7 @@ export function SeaChart({
           if (!view) {
             view = createNpcView(
               npc.name,
+              toNpcAssetId(npc.assetId),
               npc.tier,
               npc.aggressive,
               npc.x,
@@ -1492,13 +1633,13 @@ export function SeaChart({
             view.lastMaxHp = Math.round(npc.maxHp);
             view.labelTexture.dispose();
             view.labelTexture = createLabelTexture(
-              npc.name,
+              view.name,
               npc.aggressive ? "npc_aggro" : "npc",
               npc.maxHp > 0 ? npc.hp / npc.maxHp : 1,
             );
             view.labelMaterial.map = view.labelTexture;
             view.labelMaterial.needsUpdate = true;
-            applyLabelScale(view.label, view.labelTexture, 28);
+            applyLabelScale(view.label, view.labelTexture, npc.tier >= 3 ? 32 : 28);
           }
 
           const moveDx = npc.destinationX - view.root.position.x;

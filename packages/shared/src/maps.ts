@@ -29,6 +29,19 @@ export interface MapMonsterSpawn {
   waypoints: readonly Point[];
 }
 
+export interface TerritoryOutpost {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  captureRadius: number;
+}
+
+export interface EventBossSpawn {
+  home: Point;
+  waypoints: readonly Point[];
+}
+
 export interface SeaMapDefinition {
   id: MapId;
   code: string;
@@ -39,6 +52,8 @@ export interface SeaMapDefinition {
   glitterGoldRange: readonly [number, number];
   islands: readonly IslandObstacle[];
   portals: readonly MapPortal[];
+  territory?: TerritoryOutpost;
+  eventBossSpawn?: EventBossSpawn;
   npcs: readonly MapNpcSpawn[];
   monsters: readonly MapMonsterSpawn[];
   glitters: readonly Point[];
@@ -302,6 +317,21 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
         arrivalY: 810,
       },
     ],
+    territory: {
+      id: "marrow_beacon",
+      name: "Sovereign Shoal Beacon",
+      x: 800,
+      y: 500,
+      captureRadius: 115,
+    },
+    eventBossSpawn: {
+      home: { x: 800, y: 340 },
+      waypoints: [
+        { x: 640, y: 340 },
+        { x: 960, y: 340 },
+        { x: 800, y: 440 },
+      ],
+    },
     npcs: [
       {
         id: "npc_patrol_1",

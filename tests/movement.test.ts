@@ -1,6 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { SEA, captainName, destination, stepMovement } from "@seebataillon/shared";
+import {
+  MAP_1_1,
+  SEA,
+  captainName,
+  destination,
+  resolveIslandCollision,
+  safeHarborAt,
+  stepMovement,
+} from "@seebataillon/shared";
 
 describe("movement intent", () => {
   it("accepts finite destinations inside the ship-sized boundary", () => {
@@ -55,4 +63,27 @@ it("validates and trims guest names without accepting control characters or HTML
   for (const name of [null, {}, "A", "a".repeat(21), "<img>", "Ada\nBo"]) {
     assert.equal(captainName(name), null);
   }
+});
+
+describe("Map 1/1 island collision and safe harbor", () => {
+  const port = MAP_1_1.islands[0];
+
+  it("pushes points outside Port Alder's solid shore radius", () => {
+    const resolved = resolveIslandCollision({ x: port.x, y: port.y }, SEA.radius, MAP_1_1.islands);
+    assert.ok(Math.hypot(resolved.x - port.x, resolved.y - port.y) >= port.collisionRadius + SEA.radius - 0.001);
+  });
+
+  it("stops a ship cleanly at the shoreline when targeting inside Port Alder", () => {
+    const ship = { x: 200, y: 500, destinationX: port.x, destinationY: port.y };
+    for (let i = 0; i < 60; i++) stepMovement(ship, SEA.maximumStepMs, MAP_1_1.islands);
+    const dist = Math.hypot(ship.x - port.x, ship.y - port.y);
+    assert.ok(dist >= port.collisionRadius + SEA.radius - 0.01);
+    assert.equal(ship.destinationX, ship.x);
+    assert.equal(ship.destinationY, ship.y);
+  });
+
+  it("identifies whether coordinates fall inside Port Alder's safe harbor ring", () => {
+    assert.equal(safeHarborAt({ x: 200, y: 500 })?.id, "port_alder");
+    assert.equal(safeHarborAt({ x: 1200, y: 700 }), null);
+  });
 });

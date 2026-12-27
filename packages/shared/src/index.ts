@@ -19,6 +19,35 @@ export interface MovingShip extends Point {
   destinationY: number;
 }
 
+export interface IslandObstacle {
+  id: string;
+  name: string;
+  assetId: "town_haven";
+  x: number;
+  y: number;
+  collisionRadius: number;
+  safeZoneRadius: number;
+}
+
+export const MAP_1_1 = {
+  id: "1-1",
+  code: "1/1",
+  name: "Haven Reach",
+  width: SEA.width,
+  height: SEA.height,
+  islands: [
+    {
+      id: "port_alder",
+      name: "Port Alder",
+      assetId: "town_haven",
+      x: 320,
+      y: 280,
+      collisionRadius: 86,
+      safeZoneRadius: 260,
+    },
+  ] as readonly IslandObstacle[],
+} as const;
+
 export function captainName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const name = value.trim();
@@ -44,11 +73,68 @@ export function destination(value: unknown): Point | null {
   return { x: input.x, y: input.y };
 }
 
-export function stepMovement(ship: MovingShip, elapsedMs: number): void {
+export function isInsideIsland(
+  point: Point,
+  shipRadius = SEA.radius,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): boolean {
+  for (const island of islands) {
+    if (Math.hypot(point.x - island.x, point.y - island.y) < island.collisionRadius + shipRadius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveIslandCollision(
+  point: Point,
+  shipRadius = SEA.radius,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): Point {
+  let x = point.x;
+  let y = point.y;
+  for (const island of islands) {
+    const minDistance = island.collisionRadius + shipRadius;
+    const dx = x - island.x;
+    const dy = y - island.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < minDistance) {
+      if (dist === 0) {
+        x = island.x + minDistance;
+      } else {
+        x = island.x + (dx / dist) * minDistance;
+        y = island.y + (dy / dist) * minDistance;
+      }
+    }
+  }
+  return {
+    x: Math.max(SEA.radius, Math.min(SEA.width - SEA.radius, x)),
+    y: Math.max(SEA.radius, Math.min(SEA.height - SEA.radius, y)),
+  };
+}
+
+export function safeHarborAt(
+  point: Point,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): IslandObstacle | null {
+  for (const island of islands) {
+    if (Math.hypot(point.x - island.x, point.y - island.y) <= island.safeZoneRadius) {
+      return island;
+    }
+  }
+  return null;
+}
+
+export function stepMovement(
+  ship: MovingShip,
+  elapsedMs: number,
+  islands: readonly IslandObstacle[] = [],
+): void {
   const dx = ship.destinationX - ship.x;
   const dy = ship.destinationY - ship.y;
   const distance = Math.hypot(dx, dy);
   if (distance === 0) return;
+
   const step = SEA.speed * Math.max(0, Math.min(elapsedMs, SEA.maximumStepMs)) / 1000;
   if (distance <= step) {
     ship.x = ship.destinationX;
@@ -56,6 +142,21 @@ export function stepMovement(ship: MovingShip, elapsedMs: number): void {
   } else {
     ship.x += (dx / distance) * step;
     ship.y += (dy / distance) * step;
+  }
+
+  if (islands.length > 0) {
+    const rawX = ship.x;
+    const rawY = ship.y;
+    const resolved = resolveIslandCollision({ x: ship.x, y: ship.y }, SEA.radius, islands);
+    ship.x = resolved.x;
+    ship.y = resolved.y;
+
+    // If the ship collided with an island that also contains its destination, stop cleanly at the shoreline
+    const pushed = Math.hypot(ship.x - rawX, ship.y - rawY) > 0.001;
+    if (pushed && isInsideIsland({ x: ship.destinationX, y: ship.destinationY }, SEA.radius, islands)) {
+      ship.destinationX = ship.x;
+      ship.destinationY = ship.y;
+    }
   }
 }
 

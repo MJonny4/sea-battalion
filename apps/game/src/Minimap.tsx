@@ -1,0 +1,135 @@
+import type { MouseEvent } from "react";
+import { MAP_1_1, SEA, destination, type Point } from "@seebataillon/shared";
+
+export interface MinimapCaptain extends Point {
+  id: string;
+  name: string;
+  destinationX: number;
+  destinationY: number;
+}
+
+export function Minimap({
+  captains,
+  ownId,
+  disabled,
+  onMove,
+}: {
+  captains: MinimapCaptain[];
+  ownId: string | undefined;
+  disabled: boolean;
+  onMove: (point: Point) => void;
+}) {
+  const own = captains.find(c => c.id === ownId);
+
+  function handleClick(event: MouseEvent<SVGSVGElement>) {
+    if (disabled) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const rawX = Math.round(((event.clientX - rect.left) / rect.width) * SEA.width);
+    const rawY = Math.round(((event.clientY - rect.top) / rect.height) * SEA.height);
+    const clamped = {
+      x: Math.max(SEA.radius, Math.min(SEA.width - SEA.radius, rawX)),
+      y: Math.max(SEA.radius, Math.min(SEA.height - SEA.radius, rawY)),
+    };
+    const parsed = destination(clamped);
+    if (parsed) onMove(parsed);
+  }
+
+  return (
+    <div className="minimap-wrap">
+      <svg
+        className={`minimap${disabled ? " minimap-disabled" : ""}`}
+        viewBox={`0 0 ${SEA.width} ${SEA.height}`}
+        role="img"
+        aria-label="Sea chart minimap. Click to set a course."
+        onClick={handleClick}
+      >
+        <rect x={0} y={0} width={SEA.width} height={SEA.height} fill="#123a41" />
+        {[400, 800, 1200].map(x => (
+          <line
+            key={`vx-${x}`}
+            x1={x}
+            y1={0}
+            x2={x}
+            y2={SEA.height}
+            stroke="#6ea09e"
+            strokeOpacity={0.28}
+            strokeWidth={6}
+          />
+        ))}
+        {[250, 500, 750].map(y => (
+          <line
+            key={`hz-${y}`}
+            x1={0}
+            y1={y}
+            x2={SEA.width}
+            y2={y}
+            stroke="#6ea09e"
+            strokeOpacity={0.28}
+            strokeWidth={6}
+          />
+        ))}
+        {MAP_1_1.islands.map(island => (
+          <g key={island.id}>
+            <circle
+              cx={island.x}
+              cy={island.y}
+              r={island.safeZoneRadius}
+              fill="#d8b46f"
+              fillOpacity={0.08}
+              stroke="#d8b46f"
+              strokeOpacity={0.62}
+              strokeWidth={10}
+              strokeDasharray="28 20"
+            />
+            <circle
+              cx={island.x}
+              cy={island.y}
+              r={island.collisionRadius}
+              fill="#6f7d55"
+              stroke="#cbb48a"
+              strokeWidth={12}
+            />
+          </g>
+        ))}
+        {own && Math.hypot(own.destinationX - own.x, own.destinationY - own.y) > 4 && (
+          <line
+            x1={own.x}
+            y1={own.y}
+            x2={own.destinationX}
+            y2={own.destinationY}
+            stroke="#f1d082"
+            strokeWidth={12}
+            strokeDasharray="24 18"
+          />
+        )}
+        {captains.map(captain => {
+          const isOwn = captain.id === ownId;
+          return (
+            <circle
+              key={captain.id}
+              cx={captain.x}
+              cy={captain.y}
+              r={isOwn ? 34 : 26}
+              fill={isOwn ? "#f1d082" : "#eaf3ef"}
+              stroke="#0f292e"
+              strokeWidth={10}
+            />
+          );
+        })}
+        <rect
+          x={6}
+          y={6}
+          width={SEA.width - 12}
+          height={SEA.height - 12}
+          fill="none"
+          stroke="#d8b46f"
+          strokeWidth={12}
+        />
+      </svg>
+      <p className="minimap-caption">
+        {disabled ? "Set sail to navigate with the minimap." : "Click anywhere to plot a course."}
+      </p>
+    </div>
+  );
+}

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Client, type Room } from "@colyseus/sdk";
 import {
+  MAP_1_1,
   SEA,
   captainName,
+  safeHarborAt,
   type CommandError,
   type Point,
   type SeaState,
 } from "@seebataillon/shared";
+import { Minimap } from "./Minimap";
 import { SeaChart } from "./SeaChart";
 
 export type GameRoom = Room<unknown, SeaState>;
@@ -27,6 +30,7 @@ export function App() {
   const [captains, setCaptains] = useState<Captain[]>([]);
   const connected = phase === "connected";
   const own = captains.find(captain => captain.id === room.current?.sessionId);
+  const safeHarbor = own ? safeHarborAt(own, MAP_1_1.islands) : null;
 
   useEffect(
     () => () => {
@@ -196,10 +200,10 @@ export function App() {
           <section className="chart-frame" aria-labelledby="sea-heading">
             <div className="chart-heading">
               <div>
-                <h2 id="sea-heading">The Shattered Coast</h2>
-                <p>Open water · Isometric 3D sea table</p>
+                <h2 id="sea-heading">{MAP_1_1.name}</h2>
+                <p>Port Alder safe harbor · Isometric 3D sea table</p>
               </div>
-              <span>Sector 1/1</span>
+              <span>Sector {MAP_1_1.code}</span>
             </div>
             <SeaChart room={room} onMove={move} />
             <div className="chart-caption">
@@ -214,6 +218,16 @@ export function App() {
                 <div>
                   <dt>Captain</dt>
                   <dd>{own?.name ?? "Awaiting your command"}</dd>
+                </div>
+                <div>
+                  <dt>Zone</dt>
+                  <dd id="zone-status">
+                    {!own
+                      ? "—"
+                      : safeHarbor
+                        ? `Safe Harbor · ${safeHarbor.name}`
+                        : `Open Sea · ${MAP_1_1.name}`}
+                  </dd>
                 </div>
                 <div>
                   <dt>Position</dt>
@@ -260,6 +274,15 @@ export function App() {
                 </button>
               </form>
             </section>
+            <section aria-labelledby="minimap-heading">
+              <h2 id="minimap-heading">Minimap</h2>
+              <Minimap
+                captains={captains}
+                ownId={own?.id}
+                disabled={!connected}
+                onMove={move}
+              />
+            </section>
             <section aria-labelledby="fleet-heading">
               <h2 id="fleet-heading">Captains at sea</h2>
               {captains.length === 0 ? (
@@ -286,8 +309,9 @@ export function App() {
               )}
             </section>
             <p className="voyage-note">
-              Sail together on the 2D coordinate table with 3D vessels. Blender ship and town
-              models, combat, fittings and saved captains come in later milestones.
+              Blender 3D vessels sail around Port Alder on the authoritative 2D coordinate table.
+              Combat, NPC raiders, sea monsters, loot and persistent harbor upgrades follow in
+              Milestones 2–3.
             </p>
           </aside>
         </div>

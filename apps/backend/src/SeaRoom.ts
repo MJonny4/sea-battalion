@@ -1,5 +1,14 @@
 import { Room, ServerError, type Client } from "@colyseus/core";
-import { SEA, SeaState, Ship, captainName, destination, stepMovement } from "@seebataillon/shared";
+import {
+  MAP_1_1,
+  SEA,
+  SeaState,
+  Ship,
+  captainName,
+  destination,
+  resolveIslandCollision,
+  stepMovement,
+} from "@seebataillon/shared";
 
 export class SeaRoom extends Room<{ state: SeaState }> {
   state = new SeaState();
@@ -26,7 +35,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     });
     // https://docs.colyseus.io/room#game-loop
     this.setTimestep(elapsed => {
-      for (const ship of this.state.ships.values()) stepMovement(ship, elapsed);
+      for (const ship of this.state.ships.values()) stepMovement(ship, elapsed, MAP_1_1.islands);
     }, SEA.tickMs);
   }
 
@@ -46,7 +55,13 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   onJoin(client: Client) {
     const ship = new Ship();
     ship.name = client.auth.name;
-    ship.x = ship.destinationX = 200 + (this.nextSpawn++ % SEA.maxPlayers) * 90;
+    const spawn = resolveIslandCollision(
+      { x: 200 + (this.nextSpawn++ % SEA.maxPlayers) * 90, y: 500 },
+      SEA.radius,
+      MAP_1_1.islands,
+    );
+    ship.x = ship.destinationX = spawn.x;
+    ship.y = ship.destinationY = spawn.y;
     this.state.ships.set(client.sessionId, ship);
   }
 

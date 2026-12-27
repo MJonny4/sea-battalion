@@ -1,7 +1,7 @@
 import { after, afterEach, before, it } from "node:test";
 import assert from "node:assert/strict";
 import { Client, type Room } from "@colyseus/sdk";
-import { SEA, type SeaState } from "@seebataillon/shared";
+import { MAP_1_1, SEA, type SeaState } from "@seebataillon/shared";
 import { createGameServer } from "../apps/backend/src/server.ts";
 
 const server = createGameServer();
@@ -97,4 +97,17 @@ it("disconnects a client that floods movement messages", { timeout: 5000 }, asyn
   for (let i = 0; i < 40; i++) room.send("moveTo", { x: 400, y: 500 });
   await left;
   rooms.splice(rooms.indexOf(room), 1);
+});
+
+it("stops a ship at Port Alder's shoreline instead of sailing through the island", async () => {
+  const port = MAP_1_1.islands[0];
+  const room = await join("Shoreline test");
+  room.send("moveTo", { x: port.x, y: port.y });
+  await until(() => {
+    const ship = room.state.ships.get(room.sessionId)!;
+    return ship.y < 430 && ship.destinationX === ship.x && ship.destinationY === ship.y;
+  });
+  const ship = room.state.ships.get(room.sessionId)!;
+  const dist = Math.hypot(ship.x - port.x, ship.y - port.y);
+  assert.ok(dist >= port.collisionRadius + SEA.radius - 0.1, `Expected distance >= ${port.collisionRadius + SEA.radius}, got ${dist}`);
 });

@@ -52,13 +52,35 @@ test("two independent captains share pointer and keyboard sailing, leave and rej
   }
 });
 
-test("keeps launch explicit and renders a usable chart at every shipped width", async ({ page }) => {
+test("keeps launch explicit, loads 3D models, supports zoom/minimap and every shipped width", async ({
+  page,
+}) => {
+  const modelStatuses = new Map<string, number>();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(message.text());
+  });
+  page.on("response", response => {
+    if (response.url().includes("/models/")) {
+      modelStatuses.set(new URL(response.url()).pathname, response.status());
+    }
+  });
+
   await page.goto("/");
   await expect(page.locator("#fleet li")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Leave sea", exact: true })).toHaveCount(0);
   await page.getByLabel("Captain name", { exact: true }).fill("Cartographer");
   await page.getByRole("button", { name: "Set sail", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.locator("#zone-status")).toContainText("Safe Harbor · Port Alder");
+
+  await expect.poll(() => modelStatuses.get("/models/ship_cutter.glb")).toBe(200);
+  await expect.poll(() => modelStatuses.get("/models/town_haven.glb")).toBe(200);
+
+  // Allow GLB meshes to swap in before screenshots
+  await page.waitForTimeout(350);
+
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await page.evaluate(async () => {
@@ -70,6 +92,31 @@ test("keeps launch explicit and renders a usable chart at every shipped width", 
     await expect(page.locator("#ocean-chart canvas")).toBeVisible();
     await page.screenshot({ path: `test-results/sea-${width}.png`, fullPage: true });
   }
+
+  // Test zoom controls without accidentally changing destination
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const initialDest = await page.locator("#destination").textContent();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await expect(page.locator("#zoom-level")).toHaveText("2.2×");
+  await expect(page.locator("#destination")).toHaveText(initialDest ?? "");
+  await page.waitForTimeout(550);
+  await page.screenshot({ path: "test-results/sea-1440-zoom.png", fullPage: true });
+
+  await page.getByRole("button", { name: "Reset zoom to fit map", exact: true }).click();
+  await expect(page.locator("#zoom-level")).toHaveText("1.0×");
+
+  // Click the right side of the minimap to plot a course into open sea
+  const minimap = await page.locator(".minimap").boundingBox();
+  if (!minimap) throw new Error("Missing minimap.");
+  await page.mouse.click(minimap.x + minimap.width * 0.78, minimap.y + minimap.height * 0.65);
+  await expect.poll(async () => {
+    const text = (await page.locator("#destination").textContent()) ?? "";
+    const x = Number(text.split(",")[0]);
+    return x;
+  }).toBeGreaterThan(1000);
+
   await page.getByLabel("Destination X", { exact: true }).fill("400");
   await page.getByLabel("Destination Y", { exact: true }).fill("600");
   await page.getByRole("button", { name: "Sail to coordinates", exact: true }).click();
@@ -80,6 +127,7 @@ test("keeps launch explicit and renders a usable chart at every shipped width", 
     )
     .toBeGreaterThan(500);
   await page.getByRole("button", { name: "Leave sea", exact: true }).click();
+  expect(errors).toEqual([]);
 });
 
 test("reports an unavailable server and permits an explicit retry", async ({ page }) => {

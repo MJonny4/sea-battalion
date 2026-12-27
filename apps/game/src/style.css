@@ -255,6 +255,71 @@ main {
   text-shadow: 0 1px 2px rgba(8, 22, 26, 0.9);
 }
 
+.zoom-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--brass);
+  background: rgba(34, 26, 20, 0.88);
+  color: var(--paper);
+}
+
+.zoom-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-left: 1px solid rgba(161, 125, 68, 0.55);
+  background: transparent;
+  color: var(--paper);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.zoom-controls button:first-child {
+  border-left: 0;
+}
+
+.zoom-controls button:hover:enabled {
+  background: rgba(216, 180, 111, 0.25);
+}
+
+.zoom-controls span {
+  min-width: 48px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f3d48e;
+  padding: 0 6px;
+}
+
+.minimap-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.minimap {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--brass);
+  background: #123a41;
+  cursor: crosshair;
+}
+
+.minimap-disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.minimap-caption {
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .chart-caption {
   display: flex;
   flex-wrap: wrap;

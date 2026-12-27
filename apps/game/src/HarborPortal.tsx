@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
+  ACHIEVEMENT_CATALOG,
   AMMO_CATALOG,
   CANNON_CATALOG,
   CREW_CATALOG,
@@ -7,9 +8,11 @@ import {
   MAPS,
   MARINE_BUNDLE,
   QUEST_CATALOG,
+  SALVAGE_KEY,
   SHIP_HULLS,
   SOCIAL,
   computeShipStats,
+  evaluateAchievements,
   isQuestComplete,
   rankTitle,
   type CannonId,
@@ -37,7 +40,8 @@ type HarborTab =
   | "guild"
   | "logbook"
   | "messages"
-  | "leaderboard";
+  | "leaderboard"
+  | "achievements";
 
 async function apiGet<T>(path: string, token: string | null): Promise<T> {
   const headers: Record<string, string> = {};
@@ -543,6 +547,18 @@ export function HarborPortal({
         >
           Leaderboard
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "achievements"}
+          className={tab === "achievements" ? "tab-active" : undefined}
+          onClick={() => setTab("achievements")}
+        >
+          {(() => {
+            const ready = evaluateAchievements(profile).filter(a => a.unlocked && !a.claimed).length;
+            return ready > 0 ? `Commendations (${ready})` : "Commendations";
+          })()}
+        </button>
       </div>
 
       {notice && (
@@ -760,7 +776,8 @@ export function HarborPortal({
             );
           })}
 
-          {(["chain_shot", "incendiary_shot", "barbed_harpoon"] as LimitedAmmoId[]).map(id => {
+          {(["chain_shot", "incendiary_shot", "ap_shot", "barbed_harpoon"] as LimitedAmmoId[]).map(
+            id => {
             const spec = AMMO_CATALOG[id];
             const count = profile.ammo[id] ?? 0;
             const cantAfford = profile.gold < spec.price;
@@ -883,6 +900,42 @@ export function HarborPortal({
 
       {tab === "exchange" && (
         <div className="harbor-grid">
+          <article className="harbor-card" data-item-id="salvage_key">
+            <h3>Salvage Key</h3>
+            <p>
+              Unlocks Sunken Lockboxes in Sectors 2/2 and 3/1 for rich Gold, XP, and 5 Armor-Piercing
+              Shot.
+            </p>
+            <dl>
+              <div>
+                <dt>Carried</dt>
+                <dd id="harbor-keys">
+                  {profile.salvageKeys} / {SALVAGE_KEY.maxKeys}
+                </dd>
+              </div>
+              <div>
+                <dt>Price</dt>
+                <dd>{SALVAGE_KEY.price}g</dd>
+              </div>
+            </dl>
+            <button
+              type="button"
+              disabled={
+                working ||
+                profile.salvageKeys >= SALVAGE_KEY.maxKeys ||
+                profile.gold < SALVAGE_KEY.price
+              }
+              onClick={() =>
+                void runAction(
+                  "/api/harbor/exchange/buy-key",
+                  {},
+                  "Acquired a Salvage Key.",
+                )
+              }
+            >
+              Buy Salvage Key ({SALVAGE_KEY.price}g)
+            </button>
+          </article>
           {(Object.keys(EQUIPMENT_CATALOG) as EquipmentId[]).map(id => {
             const spec = EQUIPMENT_CATALOG[id];
             const owned = profile.ownedEquipment.includes(id);
@@ -1436,6 +1489,64 @@ export function HarborPortal({
               <p>No battalions ranked yet.</p>
             )}
           </article>
+        </div>
+      )}
+      {tab === "achievements" && (
+        <div className="harbor-grid" id="commendations-grid">
+          {evaluateAchievements(profile).map(status => {
+            const spec = ACHIEVEMENT_CATALOG[status.id];
+            const pct = Math.max(0, Math.min(100, (status.progress / Math.max(1, status.target)) * 100));
+            return (
+              <article
+                key={status.id}
+                className="harbor-card"
+                data-achievement-id={status.id}
+              >
+                <h3>{spec.title}</h3>
+                <p>{spec.description}</p>
+                <div className="hp-track" aria-hidden="true">
+                  <div className="hp-fill hp-own" style={{ width: `${pct}%` }} />
+                </div>
+                <dl>
+                  <div>
+                    <dt>Progress</dt>
+                    <dd>
+                      {status.progress} / {status.target}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Reward</dt>
+                    <dd>
+                      {spec.rewardGold}g · {spec.rewardXp} XP
+                    </dd>
+                  </div>
+                </dl>
+                {status.claimed ? (
+                  <button type="button" disabled>
+                    Claimed
+                  </button>
+                ) : status.unlocked ? (
+                  <button
+                    type="button"
+                    disabled={working}
+                    onClick={() =>
+                      void runAction(
+                        "/api/harbor/achievements/claim",
+                        { achievementId: status.id },
+                        `Claimed ${spec.title} (+${spec.rewardGold}g, +${spec.rewardXp} XP)!`,
+                      )
+                    }
+                  >
+                    Claim {spec.title}
+                  </button>
+                ) : (
+                  <button type="button" disabled>
+                    Locked
+                  </button>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
     </section>

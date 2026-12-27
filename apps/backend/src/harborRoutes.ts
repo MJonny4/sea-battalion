@@ -221,6 +221,29 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     }
   });
 
+  router.post("/harbor/exchange/buy-key", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const profile = store.buySalvageKey(auth.profile.accountId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/achievements/claim", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.claimAchievement(auth.profile.accountId, body.achievementId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
   router.post("/harbor/quests/accept", writeLimiter, (request, response) => {
     const auth = requireAuth(request, response);
     if (!auth) return;

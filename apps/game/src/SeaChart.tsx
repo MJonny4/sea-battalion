@@ -562,6 +562,22 @@ export function SeaChart({
     sharedGeometries.push(glitterGeo);
     sharedMaterials.push(glitterMat);
 
+    const lockboxGeo = new THREE.BoxGeometry(14, 11, 14);
+    const lockboxMat = new THREE.MeshStandardMaterial({
+      color: 0xa64de8,
+      emissive: 0x5c238f,
+      emissiveIntensity: 0.7,
+      roughness: 0.28,
+      metalness: 0.65,
+    });
+    const lockboxMesh = new THREE.InstancedMesh(lockboxGeo, lockboxMat, GLITTER_POOL_SIZE);
+    lockboxMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
+    lockboxMesh.instanceMatrix.needsUpdate = true;
+    scene.add(lockboxMesh);
+    sharedGeometries.push(lockboxGeo);
+    sharedMaterials.push(lockboxMat);
+
     // Cannonball & Harpoon InstancedMesh pools
     const cannonballGeo = new THREE.SphereGeometry(3.4, 8, 8);
     const cannonballMat = new THREE.MeshStandardMaterial({
@@ -1446,8 +1462,13 @@ export function SeaChart({
           } else if (ev.type === "loot") {
             spawnSplash(ev.x, ev.y, "loot");
             seaAudio.playLoot();
-            const msg = ev.xp > 0 ? `+${ev.gold}g · +${ev.xp} XP` : `+${ev.gold}g`;
-            spawnPopup(ev.x, ev.y, msg, "#f7d469", 52);
+            const msg =
+              ev.kind === "lockbox"
+                ? `Lockbox! +${ev.gold}g · +5 AP`
+                : ev.xp > 0
+                  ? `+${ev.gold}g · +${ev.xp} XP`
+                  : `+${ev.gold}g`;
+            spawnPopup(ev.x, ev.y, msg, ev.kind === "lockbox" ? "#d99bff" : "#f7d469", 56);
           } else if (ev.type === "repair") {
             seaAudio.playRepair();
             spawnPopup(ev.x, ev.y, `+${ev.healed} HP`, "#7ce087", 54);
@@ -1703,6 +1724,8 @@ export function SeaChart({
             view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 5);
           }
           view.body.rotation.y = view.yaw + Math.sin(elapsed * 2.4 + view.phase) * 0.1;
+          const mScale = monster.maxHp >= 320 ? 1.55 : monster.maxHp >= 220 ? 1.32 : 1.0;
+          view.body.scale.setScalar(mScale);
           view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.4 - 0.5;
           view.body.rotation.x = Math.sin(elapsed * 2.2 + view.phase) * 0.06;
         }
@@ -1744,11 +1767,24 @@ export function SeaChart({
         rangeRing.visible = false;
       }
 
-      // Update Drift / Wreck Glitters InstancedMesh
+      // Update Drift / Wreck Glitters & Sunken Lockboxes InstancedMeshes
       let gIdx = 0;
+      let lbIdx = 0;
       if (glitters) {
         for (const glitter of glitters.values()) {
-          if (gIdx >= GLITTER_POOL_SIZE) break;
+          if (glitter.kind === "lockbox") {
+            if (lbIdx >= GLITTER_POOL_SIZE) continue;
+            const bob = 6.5 + Math.sin(elapsed * 2.6 + lbIdx) * 2.0;
+            tempPos.set(glitter.x, bob, glitter.y);
+            tempEuler.set(0, elapsed * 0.9 + lbIdx, Math.sin(elapsed * 1.6 + lbIdx) * 0.14);
+            tempQuat.setFromEuler(tempEuler);
+            tempScale.set(1, 1, 1);
+            tempMatrix.compose(tempPos, tempQuat, tempScale);
+            lockboxMesh.setMatrixAt(lbIdx, tempMatrix);
+            lbIdx++;
+            continue;
+          }
+          if (gIdx >= GLITTER_POOL_SIZE) continue;
           const bob = 4.5 + Math.sin(elapsed * 3.5 + gIdx) * 2.2;
           const s = glitter.kind === "wreck" ? 1.35 : 0.95;
           tempPos.set(glitter.x, bob, glitter.y);
@@ -1761,7 +1797,9 @@ export function SeaChart({
         }
       }
       for (let i = gIdx; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
+      for (let i = lbIdx; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
       glitterMesh.instanceMatrix.needsUpdate = true;
+      lockboxMesh.instanceMatrix.needsUpdate = true;
 
       // Update projectiles
       let projDirty = false;

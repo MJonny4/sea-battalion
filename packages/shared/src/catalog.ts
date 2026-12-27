@@ -1,16 +1,33 @@
+import type { AchievementId } from "./achievements.js";
 import { COMBAT } from "./combat.js";
 import type { MapId } from "./maps.js";
 
-export type ShipHullId = "ship_cutter" | "ship_corvette" | "ship_frigate" | "ship_manowar";
+export type ShipHullId =
+  | "ship_cutter"
+  | "ship_corvette"
+  | "ship_frigate"
+  | "ship_manowar"
+  | "ship_dreadnought";
 export type CannonId = "iron_six_pounder" | "brass_twelve_pounder";
 export type AmmoTypeId =
   | "round_shot"
   | "chain_shot"
   | "incendiary_shot"
+  | "ap_shot"
   | "bronze_harpoon"
   | "barbed_harpoon";
-export type LimitedAmmoId = "chain_shot" | "incendiary_shot" | "barbed_harpoon";
-export type QuestId = "trial_mate" | "bounty_kelp" | "trial_ensign";
+export type LimitedAmmoId = "chain_shot" | "incendiary_shot" | "ap_shot" | "barbed_harpoon";
+export type QuestId =
+  | "trial_mate"
+  | "bounty_kelp"
+  | "trial_ensign"
+  | "trial_captain"
+  | "trial_commodore";
+
+export const SALVAGE_KEY = {
+  price: 60,
+  maxKeys: 20,
+} as const;
 export type CrewSpecialistId = "cannoneer" | "navigator" | "quartermaster" | "surgeon";
 export type EquipmentSlot = "sails" | "plating" | "figurehead";
 export type EquipmentId =
@@ -81,6 +98,17 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     cannonSlots: 16,
     description: "Heavy flagship hull built to hold contested open-sea waters.",
   },
+  ship_dreadnought: {
+    id: "ship_dreadnought",
+    name: "Sovereign Dreadnought",
+    assetId: "ship_frigate",
+    price: 2200,
+    minRank: 5,
+    maxHp: 760,
+    speed: 142,
+    cannonSlots: 20,
+    description: "Sovereign flagship hull forged for The Cauldron's deepest boss raids.",
+  },
 };
 
 export interface CannonSpec {
@@ -149,6 +177,15 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     price: 30,
     damageMultiplier: 1.35,
     description: "Heated pitch shot dealing 35% bonus hull damage.",
+  },
+  ap_shot: {
+    id: "ap_shot",
+    name: "Armor-Piercing Shot",
+    kind: "cannon",
+    bundleSize: 20,
+    price: 45,
+    damageMultiplier: 1.55,
+    description: "Hardened steel shot dealing 55% bonus hull damage against ironclads and flagships.",
   },
   bronze_harpoon: {
     id: "bronze_harpoon",
@@ -400,6 +437,24 @@ export const QUEST_CATALOG: Record<QuestId, QuestSpec> = {
     rewardXp: 80,
     promoteToRank: 3,
   },
+  trial_captain: {
+    id: "trial_captain",
+    name: "Captain's Gauntlet",
+    description: "Sink 3 NPC ships and hunt 1 sea monster to claim Captain rank.",
+    require: { npcKills: 3, monsterKills: 1, glitters: 0 },
+    rewardGold: 450,
+    rewardXp: 140,
+    promoteToRank: 4,
+  },
+  trial_commodore: {
+    id: "trial_commodore",
+    name: "Commodore's Reckoning",
+    description: "Sink 3 warships, hunt 2 sea monsters, and claim 2 glitters or lockboxes.",
+    require: { npcKills: 3, monsterKills: 2, glitters: 2 },
+    rewardGold: 750,
+    rewardXp: 260,
+    promoteToRank: 5,
+  },
 };
 
 export interface QuestProgress {
@@ -451,6 +506,11 @@ export interface CaptainProfile {
   guildTag: string | null;
   guildName: string | null;
   unreadMessages: number;
+  salvageKeys: number;
+  lockboxesOpened: number;
+  bossesSunk: number;
+  visitedMaps: MapId[];
+  claimedAchievements: AchievementId[];
 }
 
 export interface ComputedShipStats {

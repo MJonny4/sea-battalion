@@ -9,8 +9,14 @@ export type NpcArchetypeId =
   | "red_brig"
   | "blackwake_schooner"
   | "admiralty_patrol"
-  | "renegade_commodore";
-export type MonsterArchetypeId = "kelp_stalker" | "tideback_maw";
+  | "renegade_commodore"
+  | "ironclad_escort"
+  | "ashen_adelheid";
+export type MonsterArchetypeId =
+  | "kelp_stalker"
+  | "tideback_maw"
+  | "abyssal_octopod"
+  | "frostback_leviathan";
 
 export const COMBAT = {
   cannonRange: 250,
@@ -150,6 +156,39 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
     aggressive: true,
     isEventBoss: true,
   },
+  ironclad_escort: {
+    id: "ironclad_escort",
+    name: "Ironclad Escort",
+    assetId: "ship_frigate",
+    tier: 2,
+    maxHp: 260,
+    speed: 118,
+    damage: 24,
+    range: 250,
+    reloadMs: 1900,
+    aggroRadius: 245,
+    leashRadius: 480,
+    goldReward: 185,
+    xpReward: 130,
+    aggressive: true,
+  },
+  ashen_adelheid: {
+    id: "ashen_adelheid",
+    name: "Ashen Flagship Adelheid",
+    assetId: "ship_frigate",
+    tier: 3,
+    maxHp: 520,
+    speed: 112,
+    damage: 32,
+    range: 265,
+    reloadMs: 1850,
+    aggroRadius: 280,
+    leashRadius: 560,
+    goldReward: 420,
+    xpReward: 320,
+    aggressive: true,
+    isEventBoss: true,
+  },
 };
 
 export interface MonsterArchetype {
@@ -195,6 +234,34 @@ export const MONSTER_ARCHETYPES: Record<MonsterArchetypeId, MonsterArchetype> = 
     leashRadius: 420,
     goldReward: 105,
     xpReward: 80,
+  },
+  abyssal_octopod: {
+    id: "abyssal_octopod",
+    name: "Abyssal Octopod",
+    assetId: "monster_serpent",
+    maxHp: 240,
+    speed: 112,
+    damage: 24,
+    range: 195,
+    reloadMs: 2000,
+    aggroRadius: 0,
+    leashRadius: 440,
+    goldReward: 165,
+    xpReward: 120,
+  },
+  frostback_leviathan: {
+    id: "frostback_leviathan",
+    name: "Frostback Leviathan",
+    assetId: "monster_serpent",
+    maxHp: 360,
+    speed: 108,
+    damage: 28,
+    range: 210,
+    reloadMs: 2100,
+    aggroRadius: 0,
+    leashRadius: 500,
+    goldReward: 280,
+    xpReward: 220,
   },
 };
 
@@ -410,7 +477,7 @@ export type CombatEvent =
       gold: number;
       xp: number;
       sessionId: string;
-      kind: "drift" | "wreck" | "bounty";
+      kind: "drift" | "wreck" | "bounty" | "lockbox";
     }
   | {
       type: "respawn";

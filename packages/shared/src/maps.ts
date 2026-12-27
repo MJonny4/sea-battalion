@@ -1,7 +1,7 @@
 import type { IslandObstacle, Point } from "./index.js";
 import type { MonsterArchetypeId, NpcArchetypeId } from "./combat.js";
 
-export type MapId = "1-1" | "1-2" | "2-1";
+export type MapId = "1-1" | "1-2" | "2-1" | "2-2" | "3-1";
 export type PvpMode = "none" | "full";
 
 export interface MapPortal {
@@ -53,10 +53,12 @@ export interface SeaMapDefinition {
   islands: readonly IslandObstacle[];
   portals: readonly MapPortal[];
   territory?: TerritoryOutpost;
+  eventBossArchetype?: NpcArchetypeId;
   eventBossSpawn?: EventBossSpawn;
   npcs: readonly MapNpcSpawn[];
   monsters: readonly MapMonsterSpawn[];
   glitters: readonly Point[];
+  lockboxes?: readonly Point[];
 }
 
 export const MAP_1_1_ISLANDS: readonly IslandObstacle[] = [
@@ -316,6 +318,16 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
         arrivalX: 800,
         arrivalY: 810,
       },
+      {
+        id: "gate_2_1_east",
+        label: "East Gate → 2/2 Ironwake Channel",
+        x: 1530,
+        y: 500,
+        radius: 64,
+        targetMapId: "2-2",
+        arrivalX: 180,
+        arrivalY: 500,
+      },
     ],
     territory: {
       id: "marrow_beacon",
@@ -407,12 +419,232 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       { x: 900, y: 640 },
     ],
   },
+
+  "2-2": {
+    id: "2-2",
+    code: "2/2",
+    name: "Ironwake Channel",
+    region: "Ice Fjords",
+    pvpMode: "full",
+    waterTintHex: 0x93b2c4,
+    glitterGoldRange: [45, 70],
+    islands: [
+      {
+        id: "frosthelm_anchorage",
+        name: "Frosthelm Anchorage",
+        assetId: "town_haven",
+        x: 280,
+        y: 250,
+        collisionRadius: 74,
+        safeZoneRadius: 195,
+      },
+    ],
+    portals: [
+      {
+        id: "gate_2_2_west",
+        label: "West Gate → 2/1 Marrow Sound",
+        x: 70,
+        y: 500,
+        radius: 64,
+        targetMapId: "2-1",
+        arrivalX: 1400,
+        arrivalY: 500,
+      },
+      {
+        id: "gate_2_2_east",
+        label: "East Gate → 3/1 The Cauldron",
+        x: 1530,
+        y: 500,
+        radius: 64,
+        targetMapId: "3-1",
+        arrivalX: 180,
+        arrivalY: 500,
+      },
+    ],
+    territory: {
+      id: "frosthelm_watch",
+      name: "Frosthelm Watch",
+      x: 820,
+      y: 560,
+      captureRadius: 115,
+    },
+    npcs: [
+      {
+        id: "npc_escort_1",
+        archetype: "ironclad_escort",
+        home: { x: 680, y: 220 },
+        waypoints: [
+          { x: 600, y: 180 },
+          { x: 780, y: 230 },
+          { x: 660, y: 260 },
+        ],
+      },
+      {
+        id: "npc_escort_2",
+        archetype: "ironclad_escort",
+        home: { x: 1180, y: 780 },
+        waypoints: [
+          { x: 1080, y: 750 },
+          { x: 1280, y: 790 },
+          { x: 1180, y: 840 },
+        ],
+      },
+      {
+        id: "npc_i_patrol_1",
+        archetype: "admiralty_patrol",
+        home: { x: 520, y: 800 },
+        waypoints: [
+          { x: 420, y: 760 },
+          { x: 640, y: 820 },
+          { x: 500, y: 860 },
+        ],
+      },
+      {
+        id: "npc_i_patrol_2",
+        archetype: "admiralty_patrol",
+        home: { x: 1220, y: 210 },
+        waypoints: [
+          { x: 1120, y: 170 },
+          { x: 1320, y: 220 },
+          { x: 1200, y: 255 },
+        ],
+      },
+    ],
+    monsters: [
+      {
+        id: "monster_octopod_1",
+        archetype: "abyssal_octopod",
+        home: { x: 960, y: 260 },
+        waypoints: [
+          { x: 880, y: 220 },
+          { x: 1040, y: 290 },
+          { x: 940, y: 350 },
+        ],
+      },
+      {
+        id: "monster_octopod_2",
+        archetype: "abyssal_octopod",
+        home: { x: 880, y: 800 },
+        waypoints: [
+          { x: 780, y: 760 },
+          { x: 980, y: 820 },
+          { x: 880, y: 720 },
+        ],
+      },
+    ],
+    glitters: [
+      { x: 480, y: 480 },
+      { x: 740, y: 200 },
+      { x: 1020, y: 520 },
+      { x: 1360, y: 320 },
+      { x: 1380, y: 700 },
+      { x: 640, y: 840 },
+    ],
+    lockboxes: [
+      { x: 640, y: 280 },
+      { x: 1180, y: 760 },
+    ],
+  },
+
+  "3-1": {
+    id: "3-1",
+    code: "3/1",
+    name: "The Cauldron",
+    region: "Deep Sea",
+    pvpMode: "full",
+    waterTintHex: 0x768f9c,
+    glitterGoldRange: [65, 95],
+    islands: [],
+    portals: [
+      {
+        id: "gate_3_1_west",
+        label: "West Gate → 2/2 Ironwake Channel",
+        x: 70,
+        y: 500,
+        radius: 64,
+        targetMapId: "2-2",
+        arrivalX: 1400,
+        arrivalY: 500,
+      },
+    ],
+    eventBossArchetype: "ashen_adelheid",
+    eventBossSpawn: {
+      home: { x: 960, y: 460 },
+      waypoints: [
+        { x: 820, y: 340 },
+        { x: 1120, y: 460 },
+        { x: 960, y: 620 },
+      ],
+    },
+    npcs: [
+      {
+        id: "npc_cauldron_escort_1",
+        archetype: "ironclad_escort",
+        home: { x: 580, y: 260 },
+        waypoints: [
+          { x: 480, y: 220 },
+          { x: 680, y: 280 },
+          { x: 560, y: 360 },
+        ],
+      },
+      {
+        id: "npc_cauldron_escort_2",
+        archetype: "ironclad_escort",
+        home: { x: 620, y: 760 },
+        waypoints: [
+          { x: 520, y: 700 },
+          { x: 740, y: 790 },
+          { x: 600, y: 840 },
+        ],
+      },
+    ],
+    monsters: [
+      {
+        id: "monster_cauldron_octopod",
+        archetype: "abyssal_octopod",
+        home: { x: 1260, y: 280 },
+        waypoints: [
+          { x: 1180, y: 220 },
+          { x: 1360, y: 300 },
+          { x: 1260, y: 380 },
+        ],
+      },
+      {
+        id: "monster_cauldron_leviathan",
+        archetype: "frostback_leviathan",
+        home: { x: 1240, y: 740 },
+        waypoints: [
+          { x: 1120, y: 680 },
+          { x: 1360, y: 760 },
+          { x: 1240, y: 840 },
+        ],
+      },
+    ],
+    glitters: [
+      { x: 340, y: 280 },
+      { x: 360, y: 720 },
+      { x: 780, y: 200 },
+      { x: 820, y: 800 },
+      { x: 1420, y: 340 },
+      { x: 1420, y: 680 },
+    ],
+    lockboxes: [
+      { x: 860, y: 500 },
+      { x: 1360, y: 500 },
+    ],
+  },
 };
 
-export const MAP_IDS: readonly MapId[] = ["1-1", "1-2", "2-1"] as const;
+export const MAP_IDS: readonly MapId[] = ["1-1", "1-2", "2-1", "2-2", "3-1"] as const;
 
 export function isValidMapId(value: unknown): value is MapId {
-  return value === "1-1" || value === "1-2" || value === "2-1";
+  return (
+    value === "1-1" ||
+    value === "1-2" ||
+    value === "2-1" ||
+    value === "2-2" ||
+    value === "3-1"
+  );
 }
 
 export function roomNameForMap(mapId: MapId): string {

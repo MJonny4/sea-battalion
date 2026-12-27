@@ -210,6 +210,7 @@ export {
   SHIP_HULLS,
   CANNON_CATALOG,
   AMMO_CATALOG,
+  SALVAGE_KEY,
   CREW_CATALOG,
   MARINE_BUNDLE,
   EQUIPMENT_CATALOG,
@@ -264,6 +265,14 @@ export {
   type LeaderboardSnapshot,
   type SectorAnnouncement,
 } from "./social.js";
+export {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_IDS,
+  evaluateAchievements,
+  type AchievementId,
+  type AchievementSpec,
+  type AchievementStatus,
+} from "./achievements.js";
 export interface CommandError {
   code:
     | "INVALID_DESTINATION"
@@ -275,6 +284,7 @@ export interface CommandError {
     | "INVALID_CHAT"
     | "CHAT_COOLDOWN"
     | "NO_AMMO"
+    | "NEED_KEY"
     | "SAFE_HARBOR"
     | "PVP_PROTECTED"
     | "WRONG_WEAPON"

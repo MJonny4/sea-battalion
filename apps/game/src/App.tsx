@@ -56,7 +56,9 @@ interface Captain extends Point {
   harpoonType: string;
   chainShotCount: number;
   incendiaryShotCount: number;
+  apShotCount: number;
   barbedHarpoonCount: number;
+  salvageKeys: number;
   repairing: boolean;
 }
 
@@ -215,7 +217,9 @@ export function App() {
               harpoonType: ship.harpoonType,
               chainShotCount: ship.chainShotCount,
               incendiaryShotCount: ship.incendiaryShotCount,
+              apShotCount: ship.apShotCount ?? 0,
               barbedHarpoonCount: ship.barbedHarpoonCount,
+              salvageKeys: ship.salvageKeys ?? 0,
               repairing: ship.repairing,
             })),
           );
@@ -526,7 +530,12 @@ export function App() {
   );
 
   const minimapContacts: MinimapContact[] = [
-    ...glitters.map(g => ({ id: g.id, x: g.x, y: g.y, kind: "glitter" as const })),
+    ...glitters.map(g => ({
+      id: g.id,
+      x: g.x,
+      y: g.y,
+      kind: (g.kind === "lockbox" ? "lockbox" : "glitter") as MinimapContact["kind"],
+    })),
     ...npcs.map(n => ({
       id: n.id,
       x: n.x,
@@ -703,7 +712,9 @@ export function App() {
                   <div>
                     <h2 id="sea-heading">{activeMap.name}</h2>
                     <p>
-                      {activeMap.islands[0].name} safe harbor · {activeMap.region}
+                      {activeMap.islands[0]
+                        ? `${activeMap.islands[0].name} safe harbor · ${activeMap.region}`
+                        : `No Safe Harbor · ${activeMap.region}`}
                     </p>
                   </div>
                   <div className="chart-badges">
@@ -833,15 +844,18 @@ export function App() {
                     {own && (
                       <div className="ammo-switcher" aria-label="Ammunition selection">
                         <span className="ammo-label">Ammo:</span>
-                        {(["round_shot", "chain_shot", "incendiary_shot"] as AmmoTypeId[]).map(
-                          ammoId => {
+                        {(
+                          ["round_shot", "chain_shot", "incendiary_shot", "ap_shot"] as AmmoTypeId[]
+                        ).map(ammoId => {
                             const spec = AMMO_CATALOG[ammoId];
                             const stock =
                               ammoId === "chain_shot"
                                 ? own.chainShotCount
                                 : ammoId === "incendiary_shot"
                                   ? own.incendiaryShotCount
-                                  : null;
+                                  : ammoId === "ap_shot"
+                                    ? own.apShotCount
+                                    : null;
                             const active = own.ammoType === ammoId;
                             return (
                               <button
@@ -933,6 +947,12 @@ export function App() {
                       <div>
                         <dt>Boarding Marines</dt>
                         <dd id="own-marines">{own.marines}</dd>
+                      </div>
+                    )}
+                    {own && (
+                      <div>
+                        <dt>Salvage Keys</dt>
+                        <dd id="own-keys">{own.salvageKeys}</dd>
                       </div>
                     )}
                     <div>

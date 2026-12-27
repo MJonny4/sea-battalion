@@ -102,7 +102,7 @@ test("GameStore handles battalions, harbor mail, logbook, global chat and leader
     assert.equal(store.getGlobalChat().length, 1);
     const board = store.getLeaderboard();
     assert.equal(board.captains.length, 2);
-    assert.equal(board.territories.length, 1);
+    assert.equal(board.territories.length, 2);
   } finally {
     store.close();
   }

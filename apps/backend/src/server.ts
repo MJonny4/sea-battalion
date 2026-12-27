@@ -46,6 +46,12 @@ export function createGameServer(options: GameServerOptions = {}) {
     mapId: "2-1",
     eventBossDelayMs: options.eventBossDelayMs,
   });
+  server.define("sea_2-2", SeaRoom, { store, mapId: "2-2" });
+  server.define("sea_3-1", SeaRoom, {
+    store,
+    mapId: "3-1",
+    eventBossDelayMs: options.eventBossDelayMs,
+  });
 
   const originalShutdown = server.gracefullyShutdown.bind(server);
   server.gracefullyShutdown = async (errOrExit?: boolean, err?: Error) => {

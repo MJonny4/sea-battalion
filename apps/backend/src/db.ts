@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ACHIEVEMENT_CATALOG,
   AMMO_CATALOG,
   CANNON_CATALOG,
   CREW_CATALOG,
@@ -10,17 +11,20 @@ import {
   MARINE_BUNDLE,
   QUEST_CATALOG,
   RANKS,
+  SALVAGE_KEY,
   SHIP_HULLS,
   SOCIAL,
   STARTER_EQUIPMENT,
   STARTER_OWNED_EQUIPMENT,
   captainName,
+  evaluateAchievements,
   isQuestComplete,
   isValidMapId,
   validateGuildCreate,
   validatePassword,
   validatePrivateMessage,
   validateUsername,
+  type AchievementId,
   type CannonId,
   type CaptainProfile,
   type ChatMessage,
@@ -83,6 +87,11 @@ interface CaptainRow {
   equipment_json: string;
   active_quest_json: string | null;
   completed_quests_json: string;
+  salvage_keys: number;
+  lockboxes_opened: number;
+  bosses_sunk: number;
+  visited_maps_json: string;
+  claimed_achievements_json: string;
   guild_id: string | null;
   guild_tag: string | null;
   guild_name: string | null;
@@ -96,6 +105,9 @@ export interface VoyageSnapshot {
   kills: number;
   currentMapId?: MapId;
   ammo: Record<LimitedAmmoId, number>;
+  salvageKeys?: number;
+  lockboxesOpened?: number;
+  bossesSunk?: number;
   activeQuest: QuestProgress | null;
 }
 
@@ -128,6 +140,7 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
   const ammo = parseJson<Record<LimitedAmmoId, number>>(row.ammo_json, {
     chain_shot: 0,
     incendiary_shot: 0,
+    ap_shot: 0,
     barbed_harpoon: 0,
   });
   const crewRaw = parseJson<CrewSpecialistId[]>(row.crew_json, []);
@@ -148,6 +161,13 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
   const activeShipId =
     row.active_ship_id in SHIP_HULLS ? (row.active_ship_id as ShipHullId) : "ship_cutter";
   const currentMapId: MapId = isValidMapId(row.current_map_id) ? row.current_map_id : "1-1";
+  const visitedRaw = parseJson<string[]>(row.visited_maps_json, ["1-1"]);
+  const visitedSet = new Set<MapId>(visitedRaw.filter(isValidMapId));
+  visitedSet.add(currentMapId);
+  const claimedRaw = parseJson<string[]>(row.claimed_achievements_json, []);
+  const claimedAchievements = claimedRaw.filter(
+    (id): id is AchievementId => id in ACHIEVEMENT_CATALOG,
+  );
 
   return {
     accountId: row.account_id,
@@ -167,6 +187,7 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     ammo: {
       chain_shot: Math.max(0, ammo.chain_shot ?? 0),
       incendiary_shot: Math.max(0, ammo.incendiary_shot ?? 0),
+      ap_shot: Math.max(0, ammo.ap_shot ?? 0),
       barbed_harpoon: Math.max(0, ammo.barbed_harpoon ?? 0),
     },
     crew,
@@ -179,6 +200,11 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     guildTag: row.guild_tag ?? null,
     guildName: row.guild_name ?? null,
     unreadMessages: Math.max(0, Number(row.unread_messages ?? 0)),
+    salvageKeys: Math.max(0, Number(row.salvage_keys ?? 0)),
+    lockboxesOpened: Math.max(0, Number(row.lockboxes_opened ?? 0)),
+    bossesSunk: Math.max(0, Number(row.bosses_sunk ?? 0)),
+    visitedMaps: [...visitedSet],
+    claimedAchievements,
   };
 }
 
@@ -317,8 +343,13 @@ export class GameStore {
         "INSERT OR IGNORE INTO territories (id, map_id, name) VALUES ('marrow_beacon', '2-1', 'Sovereign Shoal Beacon')",
       )
       .run();
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO territories (id, map_id, name) VALUES ('frosthelm_watch', '2-2', 'Frosthelm Watch')",
+      )
+      .run();
 
-    // Safe forward migration for existing M3 SQLite databases
+    // Safe forward migration for existing SQLite databases
     const columns = this.db.prepare("PRAGMA table_info(captains)").all() as Array<{ name: string }>;
     const existing = new Set(columns.map(c => c.name));
     const migrations: ReadonlyArray<[string, string]> = [
@@ -330,6 +361,11 @@ export class GameStore {
         "equipment_json",
         `TEXT NOT NULL DEFAULT '{"sails":"canvas_sails","plating":"oak_planks","figurehead":"none"}'`,
       ],
+      ["salvage_keys", "INTEGER NOT NULL DEFAULT 0"],
+      ["lockboxes_opened", "INTEGER NOT NULL DEFAULT 0"],
+      ["bosses_sunk", "INTEGER NOT NULL DEFAULT 0"],
+      ["visited_maps_json", `TEXT NOT NULL DEFAULT '["1-1"]'`],
+      ["claimed_achievements_json", "TEXT NOT NULL DEFAULT '[]'"],
     ];
     for (const [col, def] of migrations) {
       if (!existing.has(col)) {
@@ -409,7 +445,7 @@ export class GameStore {
           JSON.stringify(["ship_cutter"]),
           "ship_cutter",
           JSON.stringify({ iron_six_pounder: 4, brass_twelve_pounder: 0 }),
-          JSON.stringify({ chain_shot: 0, incendiary_shot: 0, barbed_harpoon: 0 }),
+          JSON.stringify({ chain_shot: 0, incendiary_shot: 0, ap_shot: 0, barbed_harpoon: 0 }),
           JSON.stringify([]),
           0,
           JSON.stringify([...STARTER_OWNED_EQUIPMENT]),
@@ -475,6 +511,8 @@ export class GameStore {
                 c.cannons_json, c.ammo_json,
                 c.crew_json, c.marines, c.owned_equipment_json, c.equipment_json,
                 c.active_quest_json, c.completed_quests_json,
+                c.salvage_keys, c.lockboxes_opened, c.bosses_sunk,
+                c.visited_maps_json, c.claimed_achievements_json,
                 g.id AS guild_id, g.tag AS guild_tag, g.name AS guild_name,
                 (SELECT COUNT(*) FROM private_messages pm
                  WHERE pm.recipient_account_id = a.id AND pm.read_at IS NULL) AS unread_messages
@@ -491,11 +529,51 @@ export class GameStore {
   saveVoyageProgress(accountId: string, snapshot: VoyageSnapshot): void {
     if (this.closed) return;
     const nextRank = rankForXp(snapshot.xp, snapshot.rank);
+    const ammoJson = JSON.stringify({
+      chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot)),
+      incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot)),
+      ap_shot: Math.max(0, Math.round(snapshot.ammo.ap_shot ?? 0)),
+      barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon)),
+    });
+    const currentRow = this.db
+      .prepare(
+        "SELECT salvage_keys, lockboxes_opened, bosses_sunk, visited_maps_json FROM captains WHERE account_id = ?",
+      )
+      .get(accountId) as
+      | {
+          salvage_keys: number;
+          lockboxes_opened: number;
+          bosses_sunk: number;
+          visited_maps_json: string;
+        }
+      | undefined;
+    if (!currentRow) return;
+    const visited = new Set<MapId>(
+      parseJson<string[]>(currentRow.visited_maps_json, ["1-1"]).filter(isValidMapId),
+    );
+    if (snapshot.currentMapId && isValidMapId(snapshot.currentMapId)) {
+      visited.add(snapshot.currentMapId);
+    }
+    const nextKeys =
+      snapshot.salvageKeys !== undefined
+        ? Math.max(0, Math.round(snapshot.salvageKeys))
+        : currentRow.salvage_keys;
+    const nextLockboxes =
+      snapshot.lockboxesOpened !== undefined
+        ? Math.max(0, Math.round(snapshot.lockboxesOpened))
+        : currentRow.lockboxes_opened;
+    const nextBosses =
+      snapshot.bossesSunk !== undefined
+        ? Math.max(0, Math.round(snapshot.bossesSunk))
+        : currentRow.bosses_sunk;
+
     if (snapshot.currentMapId && isValidMapId(snapshot.currentMapId)) {
       this.db
         .prepare(
           `UPDATE captains
-           SET gold = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?, active_quest_json = ?
+           SET gold = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?,
+               salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
+               active_quest_json = ?
            WHERE account_id = ?`,
         )
         .run(
@@ -504,11 +582,11 @@ export class GameStore {
           Math.max(1, nextRank),
           Math.max(0, Math.round(snapshot.kills)),
           snapshot.currentMapId,
-          JSON.stringify({
-            chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot)),
-            incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot)),
-            barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon)),
-          }),
+          ammoJson,
+          nextKeys,
+          nextLockboxes,
+          nextBosses,
+          JSON.stringify([...visited]),
           snapshot.activeQuest ? JSON.stringify(snapshot.activeQuest) : null,
           accountId,
         );
@@ -517,7 +595,9 @@ export class GameStore {
     this.db
       .prepare(
         `UPDATE captains
-         SET gold = ?, xp = ?, rank = ?, kills = ?, ammo_json = ?, active_quest_json = ?
+         SET gold = ?, xp = ?, rank = ?, kills = ?, ammo_json = ?,
+             salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
+             active_quest_json = ?
          WHERE account_id = ?`,
       )
       .run(
@@ -525,11 +605,11 @@ export class GameStore {
         Math.max(0, Math.round(snapshot.xp)),
         Math.max(1, nextRank),
         Math.max(0, Math.round(snapshot.kills)),
-        JSON.stringify({
-          chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot)),
-          incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot)),
-          barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon)),
-        }),
+        ammoJson,
+        nextKeys,
+        nextLockboxes,
+        nextBosses,
+        JSON.stringify([...visited]),
         snapshot.activeQuest ? JSON.stringify(snapshot.activeQuest) : null,
         accountId,
       );
@@ -635,6 +715,7 @@ export class GameStore {
     if (
       ammoType !== "chain_shot" &&
       ammoType !== "incendiary_shot" &&
+      ammoType !== "ap_shot" &&
       ammoType !== "barbed_harpoon"
     ) {
       throw new StoreError(400, "INVALID_AMMO", "Only limited special ammunition can be bought.");
@@ -1499,6 +1580,82 @@ export class GameStore {
     }));
 
     return { captains, guilds, territories: this.getTerritories() };
+  }
+
+  buySalvageKey(accountId: string): CaptainProfile {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.salvageKeys >= SALVAGE_KEY.maxKeys) {
+        throw new StoreError(
+          400,
+          "KEYS_FULL",
+          `You already carry the maximum ${SALVAGE_KEY.maxKeys} Salvage Keys.`,
+        );
+      }
+      if (profile.gold < SALVAGE_KEY.price) {
+        throw new StoreError(400, "INSUFFICIENT_GOLD", "Not enough Gold for a Salvage Key.");
+      }
+      this.db
+        .prepare("UPDATE captains SET gold = ?, salvage_keys = ? WHERE account_id = ?")
+        .run(profile.gold - SALVAGE_KEY.price, profile.salvageKeys + 1, accountId);
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Purchased a Salvage Key (${SALVAGE_KEY.price}g).`,
+      );
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  claimAchievement(accountId: string, achievementId: unknown): CaptainProfile {
+    if (typeof achievementId !== "string" || !(achievementId in ACHIEVEMENT_CATALOG)) {
+      throw new StoreError(400, "INVALID_ACHIEVEMENT", "Unknown commendation.");
+    }
+    const id = achievementId as AchievementId;
+    const spec = ACHIEVEMENT_CATALOG[id];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      const status = evaluateAchievements(profile).find(a => a.id === id);
+      if (!status || !status.unlocked) {
+        throw new StoreError(
+          400,
+          "ACHIEVEMENT_LOCKED",
+          `${spec.title} has not been unlocked yet.`,
+        );
+      }
+      if (status.claimed) {
+        throw new StoreError(409, "ALREADY_CLAIMED", `${spec.title} has already been claimed.`);
+      }
+      const nextGold = profile.gold + spec.rewardGold;
+      const nextXp = profile.xp + spec.rewardXp;
+      const nextRank = rankForXp(nextXp, profile.rank);
+      const claimed = [...profile.claimedAchievements, id];
+      this.db
+        .prepare(
+          `UPDATE captains
+           SET gold = ?, xp = ?, rank = ?, claimed_achievements_json = ?
+           WHERE account_id = ?`,
+        )
+        .run(nextGold, nextXp, nextRank, JSON.stringify(claimed), accountId);
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Claimed commendation "${spec.title}" (+${spec.rewardGold}g, +${spec.rewardXp} XP).`,
+      );
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   close(): void {

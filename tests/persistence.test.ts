@@ -89,7 +89,7 @@ describe("GameStore isolated SQLite rules", () => {
         xp: 25,
         rank: 1,
         kills: 1,
-        ammo: { chain_shot: 0, incendiary_shot: 0, barbed_harpoon: 0 },
+        ammo: { chain_shot: 0, incendiary_shot: 0, ap_shot: 0, barbed_harpoon: 0 },
         activeQuest: {
           questId: "trial_mate",
           status: "active",

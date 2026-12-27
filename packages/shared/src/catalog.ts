@@ -1,3 +1,6 @@
+import { COMBAT } from "./combat.js";
+import type { MapId } from "./maps.js";
+
 export type ShipHullId = "ship_cutter" | "ship_corvette" | "ship_frigate" | "ship_manowar";
 export type CannonId = "iron_six_pounder" | "brass_twelve_pounder";
 export type AmmoTypeId =
@@ -8,6 +11,18 @@ export type AmmoTypeId =
   | "barbed_harpoon";
 export type LimitedAmmoId = "chain_shot" | "incendiary_shot" | "barbed_harpoon";
 export type QuestId = "trial_mate" | "bounty_kelp" | "trial_ensign";
+export type CrewSpecialistId = "cannoneer" | "navigator" | "quartermaster" | "surgeon";
+export type EquipmentSlot = "sails" | "plating" | "figurehead";
+export type EquipmentId =
+  | "canvas_sails"
+  | "reinforced_linen"
+  | "storm_silk_sails"
+  | "oak_planks"
+  | "copper_sheathing"
+  | "iron_bulkheads"
+  | "none"
+  | "gilded_albatross"
+  | "iron_kraken_prow";
 
 export interface ShipHullSpec {
   id: ShipHullId;
@@ -155,6 +170,175 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
   },
 };
 
+export interface CrewSpecialistSpec {
+  id: CrewSpecialistId;
+  name: string;
+  price: number;
+  bonusText: string;
+  description: string;
+}
+
+export const CREW_CATALOG: Record<CrewSpecialistId, CrewSpecialistSpec> = {
+  cannoneer: {
+    id: "cannoneer",
+    name: "Cannoneer",
+    price: 120,
+    bonusText: "−15% cannon reload time",
+    description: "Veteran gun captain who drills faster broadside salvos.",
+  },
+  navigator: {
+    id: "navigator",
+    name: "Navigator",
+    price: 110,
+    bonusText: "+12% sailing speed",
+    description: "Chart reader who trims canvas to catch every coastal gust.",
+  },
+  quartermaster: {
+    id: "quartermaster",
+    name: "Quartermaster",
+    price: 130,
+    bonusText: "+25% Gold yield",
+    description: "Shrewd purser maximizing bounties and drift salvage.",
+  },
+  surgeon: {
+    id: "surgeon",
+    name: "Surgeon",
+    price: 115,
+    bonusText: "+45% hull repair rate",
+    description: "Keeps carpenter crews steady while patching damage out of combat.",
+  },
+};
+
+export const MARINE_BUNDLE = {
+  squadSize: 5,
+  price: 35,
+  maxMarines: 25,
+} as const;
+
+export interface EquipmentSpec {
+  id: EquipmentId;
+  slot: EquipmentSlot;
+  name: string;
+  price: number;
+  bonusHp: number;
+  bonusSpeed: number;
+  speedMultiplier: number;
+  bonusCannonDamage: number;
+  xpMultiplier: number;
+  description: string;
+}
+
+export const EQUIPMENT_CATALOG: Record<EquipmentId, EquipmentSpec> = {
+  canvas_sails: {
+    id: "canvas_sails",
+    slot: "sails",
+    name: "Standard Canvas Sails",
+    price: 0,
+    bonusHp: 0,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Serviceable dockyard canvas issued with every vessel.",
+  },
+  reinforced_linen: {
+    id: "reinforced_linen",
+    slot: "sails",
+    name: "Reinforced Linen Sails",
+    price: 140,
+    bonusHp: 0,
+    bonusSpeed: 18,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Tight-woven sailcloth adding +18 u/s sailing speed.",
+  },
+  storm_silk_sails: {
+    id: "storm_silk_sails",
+    slot: "sails",
+    name: "Storm-Silk Sails",
+    price: 320,
+    bonusHp: 0,
+    bonusSpeed: 34,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Featherlight sea-silk rigging adding +34 u/s speed.",
+  },
+  oak_planks: {
+    id: "oak_planks",
+    slot: "plating",
+    name: "Oak Hull Planks",
+    price: 0,
+    bonusHp: 0,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Traditional seasoned oak hull sheathing.",
+  },
+  copper_sheathing: {
+    id: "copper_sheathing",
+    slot: "plating",
+    name: "Copper Sheathing",
+    price: 160,
+    bonusHp: 55,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Riveted copper hull strips adding +55 max HP.",
+  },
+  iron_bulkheads: {
+    id: "iron_bulkheads",
+    slot: "plating",
+    name: "Iron Bulkheads",
+    price: 380,
+    bonusHp: 125,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Reinforced iron ribs and plates adding +125 max HP.",
+  },
+  none: {
+    id: "none",
+    slot: "figurehead",
+    name: "No Figurehead",
+    price: 0,
+    bonusHp: 0,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1,
+    description: "Bare timber bowsprit with no carved prow figurehead.",
+  },
+  gilded_albatross: {
+    id: "gilded_albatross",
+    slot: "figurehead",
+    name: "Gilded Albatross",
+    price: 180,
+    bonusHp: 0,
+    bonusSpeed: 0,
+    speedMultiplier: 1.08,
+    bonusCannonDamage: 0,
+    xpMultiplier: 1.1,
+    description: "Carved prow crest granting +8% speed and +10% XP.",
+  },
+  iron_kraken_prow: {
+    id: "iron_kraken_prow",
+    slot: "figurehead",
+    name: "Iron Kraken Prow",
+    price: 360,
+    bonusHp: 30,
+    bonusSpeed: 0,
+    speedMultiplier: 1,
+    bonusCannonDamage: 8,
+    xpMultiplier: 1,
+    description: "Heavy prow ram adding +8 cannon damage and +30 max HP.",
+  },
+};
+
 export interface RankSpec {
   rank: number;
   title: string;
@@ -226,6 +410,24 @@ export interface QuestProgress {
   glitters: number;
 }
 
+export interface EquippedGear {
+  sails: EquipmentId;
+  plating: EquipmentId;
+  figurehead: EquipmentId;
+}
+
+export const STARTER_OWNED_EQUIPMENT: readonly EquipmentId[] = [
+  "canvas_sails",
+  "oak_planks",
+  "none",
+];
+
+export const STARTER_EQUIPMENT: EquippedGear = {
+  sails: "canvas_sails",
+  plating: "oak_planks",
+  figurehead: "none",
+};
+
 export interface CaptainProfile {
   accountId: string;
   username: string;
@@ -234,10 +436,15 @@ export interface CaptainProfile {
   xp: number;
   rank: number;
   kills: number;
+  currentMapId: MapId;
   ownedShips: ShipHullId[];
   activeShipId: ShipHullId;
   cannons: Record<CannonId, number>;
   ammo: Record<LimitedAmmoId, number>;
+  crew: CrewSpecialistId[];
+  marines: number;
+  ownedEquipment: EquipmentId[];
+  equipment: EquippedGear;
   activeQuest: QuestProgress | null;
   completedQuests: QuestId[];
 }
@@ -247,28 +454,69 @@ export interface ComputedShipStats {
   maxHp: number;
   speed: number;
   cannonDamage: number;
+  cannonReloadMs: number;
+  repairPerSecond: number;
+  goldMultiplier: number;
+  xpMultiplier: number;
+  marines: number;
   cannonCount: number;
   cannonSlots: number;
 }
 
-export function computeShipStats(profile: Pick<CaptainProfile, "activeShipId" | "cannons">): ComputedShipStats {
+export function computeShipStats(
+  profile: Pick<CaptainProfile, "activeShipId" | "cannons"> &
+    Partial<Pick<CaptainProfile, "crew" | "marines" | "equipment">>,
+): ComputedShipStats {
   const hull = SHIP_HULLS[profile.activeShipId] ?? SHIP_HULLS.ship_cutter;
   const ironCount = Math.max(0, profile.cannons.iron_six_pounder ?? 0);
   const brassCount = Math.max(0, profile.cannons.brass_twelve_pounder ?? 0);
 
-  // Fill slots prioritizing strongest cannons (brass first, then iron)
   const fittedBrass = Math.min(hull.cannonSlots, brassCount);
   const fittedIron = Math.min(hull.cannonSlots - fittedBrass, ironCount);
+
+  const eq = profile.equipment ?? STARTER_EQUIPMENT;
+  const sails = EQUIPMENT_CATALOG[eq.sails] ?? EQUIPMENT_CATALOG.canvas_sails;
+  const plating = EQUIPMENT_CATALOG[eq.plating] ?? EQUIPMENT_CATALOG.oak_planks;
+  const figurehead = EQUIPMENT_CATALOG[eq.figurehead] ?? EQUIPMENT_CATALOG.none;
+
+  const crewSet = new Set(profile.crew ?? []);
+
   const cannonDamage =
     8 +
     fittedBrass * CANNON_CATALOG.brass_twelve_pounder.damagePerCannon +
-    fittedIron * CANNON_CATALOG.iron_six_pounder.damagePerCannon;
+    fittedIron * CANNON_CATALOG.iron_six_pounder.damagePerCannon +
+    sails.bonusCannonDamage +
+    plating.bonusCannonDamage +
+    figurehead.bonusCannonDamage;
+
+  const maxHp = hull.maxHp + sails.bonusHp + plating.bonusHp + figurehead.bonusHp;
+
+  const baseSpeed = hull.speed + sails.bonusSpeed + plating.bonusSpeed + figurehead.bonusSpeed;
+  const speedMult =
+    (crewSet.has("navigator") ? 1.12 : 1) *
+    sails.speedMultiplier *
+    plating.speedMultiplier *
+    figurehead.speedMultiplier;
+
+  const cannonReloadMs = crewSet.has("cannoneer")
+    ? Math.round(COMBAT.cannonReloadMs * 0.85)
+    : COMBAT.cannonReloadMs;
+  const repairPerSecond = crewSet.has("surgeon")
+    ? Math.round(COMBAT.repairPerSecond * 1.45)
+    : COMBAT.repairPerSecond;
+  const goldMultiplier = crewSet.has("quartermaster") ? 1.25 : 1;
+  const xpMultiplier = sails.xpMultiplier * plating.xpMultiplier * figurehead.xpMultiplier;
 
   return {
     assetId: hull.assetId,
-    maxHp: hull.maxHp,
-    speed: hull.speed,
+    maxHp,
+    speed: Math.round(baseSpeed * speedMult),
     cannonDamage,
+    cannonReloadMs,
+    repairPerSecond,
+    goldMultiplier,
+    xpMultiplier,
+    marines: Math.max(0, profile.marines ?? 0),
     cannonCount: fittedBrass + fittedIron,
     cannonSlots: hull.cannonSlots,
   };

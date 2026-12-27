@@ -172,8 +172,11 @@ export {
   validateSelectTarget,
   validateCombatMode,
   validateRepairToggle,
+  validateUsePortal,
+  validateBoardCommand,
   isPointInSafeHarbor,
   canAttackTarget,
+  canBoardTarget,
   computeDamage,
   safeHarborRespawnPoint,
   type TargetKind,
@@ -184,12 +187,32 @@ export {
   type MonsterArchetype,
   type ParsedTargetId,
   type AttackBlockReason,
+  type BoardBlockReason,
+  type PortalTransferEvent,
   type CombatEvent,
 } from "./combat.js";
+export {
+  MAPS,
+  MAP_IDS,
+  isValidMapId,
+  roomNameForMap,
+  arrivalPointForMap,
+  type MapId,
+  type PvpMode,
+  type MapPortal,
+  type MapNpcSpawn,
+  type MapMonsterSpawn,
+  type SeaMapDefinition,
+} from "./maps.js";
 export {
   SHIP_HULLS,
   CANNON_CATALOG,
   AMMO_CATALOG,
+  CREW_CATALOG,
+  MARINE_BUNDLE,
+  EQUIPMENT_CATALOG,
+  STARTER_OWNED_EQUIPMENT,
+  STARTER_EQUIPMENT,
   RANKS,
   QUEST_CATALOG,
   rankTitle,
@@ -203,9 +226,15 @@ export {
   type AmmoTypeId,
   type LimitedAmmoId,
   type QuestId,
+  type CrewSpecialistId,
+  type EquipmentSlot,
+  type EquipmentId,
   type ShipHullSpec,
   type CannonSpec,
   type AmmoSpec,
+  type CrewSpecialistSpec,
+  type EquipmentSpec,
+  type EquippedGear,
   type RankSpec,
   type QuestRequirement,
   type QuestSpec,
@@ -220,10 +249,15 @@ export interface CommandError {
     | "INVALID_COMBAT_MODE"
     | "INVALID_REPAIR"
     | "INVALID_AMMO"
+    | "INVALID_PORTAL"
     | "NO_AMMO"
     | "SAFE_HARBOR"
+    | "PVP_PROTECTED"
     | "WRONG_WEAPON"
     | "COMBAT_COOLDOWN"
-    | "FULL_HP";
+    | "FULL_HP"
+    | "NEED_MARINES"
+    | "TARGET_TOO_STRONG"
+    | "OUT_OF_RANGE";
   message: string;
 }

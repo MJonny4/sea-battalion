@@ -5,16 +5,26 @@ import { DatabaseSync } from "node:sqlite";
 import {
   AMMO_CATALOG,
   CANNON_CATALOG,
+  CREW_CATALOG,
+  EQUIPMENT_CATALOG,
+  MARINE_BUNDLE,
   QUEST_CATALOG,
   RANKS,
   SHIP_HULLS,
+  STARTER_EQUIPMENT,
+  STARTER_OWNED_EQUIPMENT,
   captainName,
   isQuestComplete,
+  isValidMapId,
   validatePassword,
   validateUsername,
   type CannonId,
   type CaptainProfile,
+  type CrewSpecialistId,
+  type EquipmentId,
+  type EquippedGear,
   type LimitedAmmoId,
+  type MapId,
   type QuestId,
   type QuestProgress,
   type ShipHullId,
@@ -48,10 +58,15 @@ interface CaptainRow {
   xp: number;
   rank: number;
   kills: number;
+  current_map_id: string;
   owned_ships_json: string;
   active_ship_id: string;
   cannons_json: string;
   ammo_json: string;
+  crew_json: string;
+  marines: number;
+  owned_equipment_json: string;
+  equipment_json: string;
   active_quest_json: string | null;
   completed_quests_json: string;
 }
@@ -61,6 +76,7 @@ export interface VoyageSnapshot {
   xp: number;
   rank: number;
   kills: number;
+  currentMapId?: MapId;
   ammo: Record<LimitedAmmoId, number>;
   activeQuest: QuestProgress | null;
 }
@@ -96,11 +112,24 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     incendiary_shot: 0,
     barbed_harpoon: 0,
   });
+  const crewRaw = parseJson<CrewSpecialistId[]>(row.crew_json, []);
+  const crew = crewRaw.filter((c): c is CrewSpecialistId => c in CREW_CATALOG);
+  const ownedEqRaw = parseJson<EquipmentId[]>(row.owned_equipment_json, [
+    ...STARTER_OWNED_EQUIPMENT,
+  ]);
+  const ownedEquipment = ownedEqRaw.filter((e): e is EquipmentId => e in EQUIPMENT_CATALOG);
+  const eqRaw = parseJson<Partial<EquippedGear>>(row.equipment_json, STARTER_EQUIPMENT);
+  const equipment: EquippedGear = {
+    sails: eqRaw.sails && eqRaw.sails in EQUIPMENT_CATALOG ? eqRaw.sails : "canvas_sails",
+    plating: eqRaw.plating && eqRaw.plating in EQUIPMENT_CATALOG ? eqRaw.plating : "oak_planks",
+    figurehead:
+      eqRaw.figurehead && eqRaw.figurehead in EQUIPMENT_CATALOG ? eqRaw.figurehead : "none",
+  };
   const activeQuest = parseJson<QuestProgress | null>(row.active_quest_json, null);
   const completedQuests = parseJson<QuestId[]>(row.completed_quests_json, []);
-  const activeShipId = row.active_ship_id in SHIP_HULLS
-    ? (row.active_ship_id as ShipHullId)
-    : "ship_cutter";
+  const activeShipId =
+    row.active_ship_id in SHIP_HULLS ? (row.active_ship_id as ShipHullId) : "ship_cutter";
+  const currentMapId: MapId = isValidMapId(row.current_map_id) ? row.current_map_id : "1-1";
 
   return {
     accountId: row.account_id,
@@ -110,6 +139,7 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     xp: row.xp,
     rank: row.rank,
     kills: row.kills,
+    currentMapId,
     ownedShips: owned,
     activeShipId,
     cannons: {
@@ -121,6 +151,10 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
       incendiary_shot: Math.max(0, ammo.incendiary_shot ?? 0),
       barbed_harpoon: Math.max(0, ammo.barbed_harpoon ?? 0),
     },
+    crew,
+    marines: Math.max(0, row.marines ?? 0),
+    ownedEquipment,
+    equipment,
     activeQuest,
     completedQuests,
   };
@@ -174,15 +208,39 @@ export class GameStore {
         xp INTEGER NOT NULL DEFAULT 0,
         rank INTEGER NOT NULL DEFAULT 1,
         kills INTEGER NOT NULL DEFAULT 0,
+        current_map_id TEXT NOT NULL DEFAULT '1-1',
         owned_ships_json TEXT NOT NULL,
         active_ship_id TEXT NOT NULL,
         cannons_json TEXT NOT NULL,
         ammo_json TEXT NOT NULL,
+        crew_json TEXT NOT NULL DEFAULT '[]',
+        marines INTEGER NOT NULL DEFAULT 0,
+        owned_equipment_json TEXT NOT NULL DEFAULT '["canvas_sails","oak_planks","none"]',
+        equipment_json TEXT NOT NULL DEFAULT '{"sails":"canvas_sails","plating":"oak_planks","figurehead":"none"}',
         active_quest_json TEXT,
         completed_quests_json TEXT NOT NULL,
         FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
       );
     `);
+
+    // Safe forward migration for existing M3 SQLite databases
+    const columns = this.db.prepare("PRAGMA table_info(captains)").all() as Array<{ name: string }>;
+    const existing = new Set(columns.map(c => c.name));
+    const migrations: ReadonlyArray<[string, string]> = [
+      ["current_map_id", "TEXT NOT NULL DEFAULT '1-1'"],
+      ["crew_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["marines", "INTEGER NOT NULL DEFAULT 0"],
+      ["owned_equipment_json", `TEXT NOT NULL DEFAULT '["canvas_sails","oak_planks","none"]'`],
+      [
+        "equipment_json",
+        `TEXT NOT NULL DEFAULT '{"sails":"canvas_sails","plating":"oak_planks","figurehead":"none"}'`,
+      ],
+    ];
+    for (const [col, def] of migrations) {
+      if (!existing.has(col)) {
+        this.db.exec(`ALTER TABLE captains ADD COLUMN ${col} ${def};`);
+      }
+    }
   }
 
   private createSession(accountId: string): string {
@@ -208,11 +266,7 @@ export class GameStore {
     }
     const password = validatePassword(rawPassword);
     if (!password) {
-      throw new StoreError(
-        400,
-        "INVALID_PASSWORD",
-        "Use a password between 6 and 72 characters.",
-      );
+      throw new StoreError(400, "INVALID_PASSWORD", "Use a password between 6 and 72 characters.");
     }
     const cleanedName = captainName(rawCaptainName);
     if (!cleanedName) {
@@ -245,9 +299,10 @@ export class GameStore {
       this.db
         .prepare(
           `INSERT INTO captains (
-            account_id, gold, xp, rank, kills, owned_ships_json, active_ship_id,
-            cannons_json, ammo_json, active_quest_json, completed_quests_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            account_id, gold, xp, rank, kills, current_map_id, owned_ships_json, active_ship_id,
+            cannons_json, ammo_json, crew_json, marines, owned_equipment_json, equipment_json,
+            active_quest_json, completed_quests_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -255,10 +310,15 @@ export class GameStore {
           0,
           1,
           0,
+          "1-1",
           JSON.stringify(["ship_cutter"]),
           "ship_cutter",
           JSON.stringify({ iron_six_pounder: 4, brass_twelve_pounder: 0 }),
           JSON.stringify({ chain_shot: 0, incendiary_shot: 0, barbed_harpoon: 0 }),
+          JSON.stringify([]),
+          0,
+          JSON.stringify([...STARTER_OWNED_EQUIPMENT]),
+          JSON.stringify(STARTER_EQUIPMENT),
           null,
           JSON.stringify([]),
         );
@@ -315,9 +375,11 @@ export class GameStore {
     const row = this.db
       .prepare(
         `SELECT a.id AS account_id, a.username, a.captain_name,
-                c.gold, c.xp, c.rank, c.kills,
+                c.gold, c.xp, c.rank, c.kills, c.current_map_id,
                 c.owned_ships_json, c.active_ship_id,
-                c.cannons_json, c.ammo_json, c.active_quest_json, c.completed_quests_json
+                c.cannons_json, c.ammo_json,
+                c.crew_json, c.marines, c.owned_equipment_json, c.equipment_json,
+                c.active_quest_json, c.completed_quests_json
          FROM accounts a
          JOIN captains c ON c.account_id = a.id
          WHERE a.id = ?`,
@@ -329,6 +391,29 @@ export class GameStore {
   saveVoyageProgress(accountId: string, snapshot: VoyageSnapshot): void {
     if (this.closed) return;
     const nextRank = rankForXp(snapshot.xp, snapshot.rank);
+    if (snapshot.currentMapId && isValidMapId(snapshot.currentMapId)) {
+      this.db
+        .prepare(
+          `UPDATE captains
+           SET gold = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?, active_quest_json = ?
+           WHERE account_id = ?`,
+        )
+        .run(
+          Math.max(0, Math.round(snapshot.gold)),
+          Math.max(0, Math.round(snapshot.xp)),
+          Math.max(1, nextRank),
+          Math.max(0, Math.round(snapshot.kills)),
+          snapshot.currentMapId,
+          JSON.stringify({
+            chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot)),
+            incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot)),
+            barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon)),
+          }),
+          snapshot.activeQuest ? JSON.stringify(snapshot.activeQuest) : null,
+          accountId,
+        );
+      return;
+    }
     this.db
       .prepare(
         `UPDATE captains
@@ -348,6 +433,13 @@ export class GameStore {
         snapshot.activeQuest ? JSON.stringify(snapshot.activeQuest) : null,
         accountId,
       );
+  }
+
+  setCurrentMap(accountId: string, mapId: unknown): void {
+    if (this.closed || !isValidMapId(mapId)) return;
+    this.db
+      .prepare("UPDATE captains SET current_map_id = ? WHERE account_id = ?")
+      .run(mapId, accountId);
   }
 
   buyShip(accountId: string, shipId: unknown): CaptainProfile {
@@ -374,7 +466,9 @@ export class GameStore {
       }
       const ownedShips = [...profile.ownedShips, spec.id];
       this.db
-        .prepare("UPDATE captains SET gold = ?, owned_ships_json = ?, active_ship_id = ? WHERE account_id = ?")
+        .prepare(
+          "UPDATE captains SET gold = ?, owned_ships_json = ?, active_ship_id = ? WHERE account_id = ?",
+        )
         .run(profile.gold - spec.price, JSON.stringify(ownedShips), spec.id, accountId);
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
@@ -465,6 +559,112 @@ export class GameStore {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  hireSpecialist(accountId: string, specialistId: unknown): CaptainProfile {
+    if (typeof specialistId !== "string" || !(specialistId in CREW_CATALOG)) {
+      throw new StoreError(400, "INVALID_SPECIALIST", "Unknown crew specialist.");
+    }
+    const spec = CREW_CATALOG[specialistId as CrewSpecialistId];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.crew.includes(spec.id)) {
+        throw new StoreError(409, "ALREADY_HIRED", `${spec.name} is already aboard your ship.`);
+      }
+      if (profile.gold < spec.price) {
+        throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold to hire a ${spec.name}.`);
+      }
+      const nextCrew = [...profile.crew, spec.id];
+      this.db
+        .prepare("UPDATE captains SET gold = ?, crew_json = ? WHERE account_id = ?")
+        .run(profile.gold - spec.price, JSON.stringify(nextCrew), accountId);
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  hireMarines(accountId: string): CaptainProfile {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.marines >= MARINE_BUNDLE.maxMarines) {
+        throw new StoreError(
+          400,
+          "MARINES_FULL",
+          `Your vessel already carries the maximum ${MARINE_BUNDLE.maxMarines} boarding marines.`,
+        );
+      }
+      if (profile.gold < MARINE_BUNDLE.price) {
+        throw new StoreError(400, "INSUFFICIENT_GOLD", "Not enough Gold for a squad of marines.");
+      }
+      const nextMarines = Math.min(MARINE_BUNDLE.maxMarines, profile.marines + MARINE_BUNDLE.squadSize);
+      this.db
+        .prepare("UPDATE captains SET gold = ?, marines = ? WHERE account_id = ?")
+        .run(profile.gold - MARINE_BUNDLE.price, nextMarines, accountId);
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  buyEquipment(accountId: string, itemId: unknown): CaptainProfile {
+    if (typeof itemId !== "string" || !(itemId in EQUIPMENT_CATALOG)) {
+      throw new StoreError(400, "INVALID_EQUIPMENT", "Unknown ship equipment.");
+    }
+    const spec = EQUIPMENT_CATALOG[itemId as EquipmentId];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.ownedEquipment.includes(spec.id)) {
+        throw new StoreError(409, "ALREADY_OWNED", `You already own ${spec.name}.`);
+      }
+      if (profile.gold < spec.price) {
+        throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name}.`);
+      }
+      const ownedEquipment = [...profile.ownedEquipment, spec.id];
+      const equipment: EquippedGear = { ...profile.equipment, [spec.slot]: spec.id };
+      this.db
+        .prepare(
+          "UPDATE captains SET gold = ?, owned_equipment_json = ?, equipment_json = ? WHERE account_id = ?",
+        )
+        .run(
+          profile.gold - spec.price,
+          JSON.stringify(ownedEquipment),
+          JSON.stringify(equipment),
+          accountId,
+        );
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  equipEquipment(accountId: string, itemId: unknown): CaptainProfile {
+    if (typeof itemId !== "string" || !(itemId in EQUIPMENT_CATALOG)) {
+      throw new StoreError(400, "INVALID_EQUIPMENT", "Unknown ship equipment.");
+    }
+    const spec = EQUIPMENT_CATALOG[itemId as EquipmentId];
+    const profile = this.getProfile(accountId);
+    if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+    if (!profile.ownedEquipment.includes(spec.id)) {
+      throw new StoreError(403, "NOT_OWNED", "Purchase this equipment before equipping it.");
+    }
+    const equipment: EquippedGear = { ...profile.equipment, [spec.slot]: spec.id };
+    this.db
+      .prepare("UPDATE captains SET equipment_json = ? WHERE account_id = ?")
+      .run(JSON.stringify(equipment), accountId);
+    return this.getProfile(accountId)!;
   }
 
   acceptQuest(accountId: string, questId: unknown): CaptainProfile {

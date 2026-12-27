@@ -1,9 +1,15 @@
 import type { IslandObstacle, Point } from "./index.js";
+import type { MapId } from "./maps.js";
 
 export type TargetKind = "ship" | "npc" | "monster";
 export type CombatMode = "none" | "cannon" | "harpoon";
-export type NpcArchetypeId = "reef_skiff" | "salt_raider";
-export type MonsterArchetypeId = "kelp_stalker";
+export type NpcArchetypeId =
+  | "reef_skiff"
+  | "salt_raider"
+  | "red_brig"
+  | "blackwake_schooner"
+  | "admiralty_patrol";
+export type MonsterArchetypeId = "kelp_stalker" | "tideback_maw";
 
 export const COMBAT = {
   cannonRange: 250,
@@ -21,6 +27,10 @@ export const COMBAT = {
   monsterRespawnMs: 15000,
   worldGlitterTarget: 6,
   playerKillXp: 40,
+  boardingRange: 95,
+  boardingMaxTargetHpRatio: 0.5,
+  boardingMinMarines: 5,
+  boardingCooldownMs: 6000,
 } as const;
 
 export interface NpcArchetype {
@@ -73,6 +83,54 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
     xpReward: 55,
     aggressive: true,
   },
+  red_brig: {
+    id: "red_brig",
+    name: "Red-Pennant Brig",
+    assetId: "npc_raider",
+    tier: 2,
+    maxHp: 165,
+    speed: 110,
+    damage: 18,
+    range: 230,
+    reloadMs: 2150,
+    aggroRadius: 0,
+    leashRadius: 400,
+    goldReward: 95,
+    xpReward: 70,
+    aggressive: false,
+  },
+  blackwake_schooner: {
+    id: "blackwake_schooner",
+    name: "Blackwake Schooner",
+    assetId: "npc_raider",
+    tier: 2,
+    maxHp: 145,
+    speed: 135,
+    damage: 17,
+    range: 225,
+    reloadMs: 1950,
+    aggroRadius: 230,
+    leashRadius: 440,
+    goldReward: 105,
+    xpReward: 75,
+    aggressive: true,
+  },
+  admiralty_patrol: {
+    id: "admiralty_patrol",
+    name: "Admiralty Patrol Frigate",
+    assetId: "npc_raider",
+    tier: 2,
+    maxHp: 210,
+    speed: 120,
+    damage: 22,
+    range: 245,
+    reloadMs: 1900,
+    aggroRadius: 240,
+    leashRadius: 460,
+    goldReward: 145,
+    xpReward: 100,
+    aggressive: true,
+  },
 };
 
 export interface MonsterArchetype {
@@ -105,6 +163,20 @@ export const MONSTER_ARCHETYPES: Record<MonsterArchetypeId, MonsterArchetype> = 
     goldReward: 60,
     xpReward: 45,
   },
+  tideback_maw: {
+    id: "tideback_maw",
+    name: "Tideback Maw",
+    assetId: "monster_serpent",
+    maxHp: 170,
+    speed: 115,
+    damage: 19,
+    range: 185,
+    reloadMs: 2050,
+    aggroRadius: 0,
+    leashRadius: 420,
+    goldReward: 105,
+    xpReward: 80,
+  },
 };
 
 export interface ParsedTargetId {
@@ -114,6 +186,7 @@ export interface ParsedTargetId {
 }
 
 const TARGET_ID_PATTERN = /^(ship|npc|monster):([A-Za-z0-9_-]{1,48})$/;
+const PORTAL_ID_PATTERN = /^[A-Za-z0-9_-]{3,48}$/;
 
 export function formatTargetId(kind: TargetKind, entityId: string): string {
   return `${kind}:${entityId}`;
@@ -159,10 +232,34 @@ export function validateRepairToggle(value: unknown): { active: boolean } | null
   return { active: input.active };
 }
 
+export function validateUsePortal(value: unknown): { portalId: string } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (keys.length !== 1 || keys[0] !== "portalId") return null;
+  if (typeof input.portalId !== "string" || !PORTAL_ID_PATTERN.test(input.portalId)) return null;
+  return { portalId: input.portalId };
+}
+
+export function validateBoardCommand(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.keys(value as Record<string, unknown>).length === 0;
+}
+
 export type AttackBlockReason =
   | "INVALID_MODE"
   | "WRONG_WEAPON"
   | "SAFE_HARBOR"
+  | "PVP_PROTECTED"
+  | "OUT_OF_RANGE";
+
+export type BoardBlockReason =
+  | "WRONG_TARGET"
+  | "SAFE_HARBOR"
+  | "PVP_PROTECTED"
+  | "NEED_MARINES"
+  | "TARGET_TOO_STRONG"
   | "OUT_OF_RANGE";
 
 export function isPointInSafeHarbor(point: Point, islands: readonly IslandObstacle[]): boolean {
@@ -180,6 +277,7 @@ export function canAttackTarget(
   targetKind: TargetKind,
   mode: CombatMode,
   islands: readonly IslandObstacle[],
+  pvpAllowed = true,
 ): { ok: true; distance: number; maxRange: number } | { ok: false; reason: AttackBlockReason } {
   if (mode !== "cannon" && mode !== "harpoon") {
     return { ok: false, reason: "INVALID_MODE" };
@@ -193,12 +291,47 @@ export function canAttackTarget(
   if (isPointInSafeHarbor(attackerPos, islands) || isPointInSafeHarbor(targetPos, islands)) {
     return { ok: false, reason: "SAFE_HARBOR" };
   }
+  if (targetKind === "ship" && !pvpAllowed) {
+    return { ok: false, reason: "PVP_PROTECTED" };
+  }
   const distance = Math.hypot(targetPos.x - attackerPos.x, targetPos.y - attackerPos.y);
   const maxRange = mode === "harpoon" ? COMBAT.harpoonRange : COMBAT.cannonRange;
   if (distance > maxRange) {
     return { ok: false, reason: "OUT_OF_RANGE" };
   }
   return { ok: true, distance, maxRange };
+}
+
+export function canBoardTarget(
+  attackerPos: Point,
+  targetPos: Point,
+  targetKind: TargetKind,
+  targetHp: number,
+  targetMaxHp: number,
+  marines: number,
+  islands: readonly IslandObstacle[],
+  pvpAllowed: boolean,
+): { ok: true; distance: number } | { ok: false; reason: BoardBlockReason } {
+  if (targetKind === "monster") {
+    return { ok: false, reason: "WRONG_TARGET" };
+  }
+  if (isPointInSafeHarbor(attackerPos, islands) || isPointInSafeHarbor(targetPos, islands)) {
+    return { ok: false, reason: "SAFE_HARBOR" };
+  }
+  if (targetKind === "ship" && !pvpAllowed) {
+    return { ok: false, reason: "PVP_PROTECTED" };
+  }
+  if (marines < COMBAT.boardingMinMarines) {
+    return { ok: false, reason: "NEED_MARINES" };
+  }
+  if (targetMaxHp <= 0 || targetHp > targetMaxHp * COMBAT.boardingMaxTargetHpRatio) {
+    return { ok: false, reason: "TARGET_TOO_STRONG" };
+  }
+  const distance = Math.hypot(targetPos.x - attackerPos.x, targetPos.y - attackerPos.y);
+  if (distance > COMBAT.boardingRange) {
+    return { ok: false, reason: "OUT_OF_RANGE" };
+  }
+  return { ok: true, distance };
 }
 
 export function computeDamage(
@@ -214,13 +347,18 @@ export function computeDamage(
 }
 
 export function safeHarborRespawnPoint(island: IslandObstacle, index: number): Point {
-  // Deterministic ring well outside solid shore (collisionRadius + 68) and safely inside safeZoneRadius
   const radius = Math.min(island.safeZoneRadius - 42, island.collisionRadius + 78);
   const angle = Math.PI * 0.35 + (index % 8) * (Math.PI / 6);
   return {
     x: Math.round(island.x + Math.cos(angle) * radius),
     y: Math.round(island.y + Math.sin(angle) * radius),
   };
+}
+
+export interface PortalTransferEvent {
+  targetMapId: MapId;
+  fromMapId: MapId;
+  mapName: string;
 }
 
 export type CombatEvent =
@@ -233,6 +371,17 @@ export type CombatEvent =
       toY: number;
       damage: number;
       sunk: boolean;
+      targetId: string;
+    }
+  | {
+      type: "board";
+      fromX: number;
+      fromY: number;
+      toX: number;
+      toY: number;
+      damage: number;
+      bonusGold: number;
+      captured: boolean;
       targetId: string;
     }
   | {

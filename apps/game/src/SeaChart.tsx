@@ -2,13 +2,15 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 import {
   COMBAT,
-  MAP_1_1,
+  MAPS,
   SEA,
   destination,
   formatTargetId,
+  isValidMapId,
   parseTargetId,
   type CombatEvent,
   type CombatMode,
+  type MapId,
   type Point,
 } from "@seebataillon/shared";
 import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
@@ -194,7 +196,7 @@ function createWaterTextures(): {
 
 function createLabelTexture(
   text: string,
-  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "monster",
+  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "monster" | "portal",
   hpRatio?: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -215,25 +217,29 @@ function createLabelTexture(
       ? "rgba(64, 48, 36, 0.92)"
       : style === "harbor"
         ? "rgba(38, 31, 22, 0.90)"
-        : style === "npc_aggro"
-          ? "rgba(68, 22, 18, 0.90)"
-          : style === "npc"
-            ? "rgba(56, 36, 20, 0.88)"
-            : style === "monster"
-              ? "rgba(12, 48, 38, 0.90)"
-              : "rgba(18, 49, 55, 0.86)";
+        : style === "portal"
+          ? "rgba(14, 46, 62, 0.92)"
+          : style === "npc_aggro"
+            ? "rgba(68, 22, 18, 0.90)"
+            : style === "npc"
+              ? "rgba(56, 36, 20, 0.88)"
+              : style === "monster"
+                ? "rgba(12, 48, 38, 0.90)"
+                : "rgba(18, 49, 55, 0.86)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   ctx.strokeStyle =
     style === "own" || style === "harbor"
       ? "#d8b46f"
-      : style === "npc_aggro"
-        ? "#e06452"
-        : style === "npc"
-          ? "#e39c46"
-          : style === "monster"
-            ? "#55d39b"
-            : "#8eb5b0";
+      : style === "portal"
+        ? "#6fdbf0"
+        : style === "npc_aggro"
+          ? "#e06452"
+          : style === "npc"
+            ? "#e39c46"
+            : style === "monster"
+              ? "#55d39b"
+              : "#8eb5b0";
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
 
@@ -243,9 +249,11 @@ function createLabelTexture(
   ctx.fillStyle =
     style === "own" || style === "harbor"
       ? "#f7de9e"
-      : style === "monster"
-        ? "#c9f7e1"
-        : "#eef5f2";
+      : style === "portal"
+        ? "#b7f3ff"
+        : style === "monster"
+          ? "#c9f7e1"
+          : "#eef5f2";
   ctx.fillText(text, canvas.width / 2, hasBar ? 18 : 21);
 
   if (hasBar) {
@@ -307,6 +315,7 @@ export function SeaChart({
   onMove,
   onSelectTarget,
   onSetCombatMode,
+  onBoardTarget,
   onToggleRepair,
 }: {
   room: RefObject<GameRoom | null>;
@@ -314,6 +323,7 @@ export function SeaChart({
   onMove: (point: Point) => void;
   onSelectTarget: (targetId: string | null) => void;
   onSetCombatMode: (mode: CombatMode) => void;
+  onBoardTarget: () => void;
   onToggleRepair: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -688,72 +698,154 @@ export function SeaChart({
       popups.push({ sprite, texture, material, age: 0, duration: 1.15, startY });
     }
 
-    // Islands / Harbor Towns (Port Alder on Map 1/1)
+    // Dynamic Map Scenery (Islands, Safe Harbors & Sea-Gate Portals)
     const fallbackIslandGeo = new THREE.ConeGeometry(80, 26, 16);
     const fallbackIslandMat = new THREE.MeshStandardMaterial({ color: 0x566b46, roughness: 0.9 });
     sharedGeometries.push(fallbackIslandGeo);
     sharedMaterials.push(fallbackIslandMat);
 
-    const islandGroups = new Map<string, { root: THREE.Group; fallback: THREE.Mesh }>();
-    for (const island of MAP_1_1.islands) {
-      const root = new THREE.Group();
-      root.position.set(island.x, 0, island.y);
+    const mapGroup = new THREE.Group();
+    scene.add(mapGroup);
+    let currentMapId: MapId | null = null;
+    let mapGeometries: THREE.BufferGeometry[] = [];
+    let mapMaterials: THREE.Material[] = [];
+    let mapTextures: THREE.Texture[] = [];
+    const islandGroups = new Map<string, { root: THREE.Group; fallback: THREE.Mesh; loaded: boolean }>();
+    const portalRings: THREE.Mesh[] = [];
 
-      const safeGeo = new THREE.RingGeometry(
-        island.safeZoneRadius - 4,
-        island.safeZoneRadius,
-        64,
-      );
-      safeGeo.rotateX(-Math.PI / 2);
-      const safeMat = new THREE.MeshBasicMaterial({
-        color: 0xd8b46f,
-        transparent: true,
-        opacity: 0.45,
-        side: THREE.DoubleSide,
-      });
-      const safeRing = new THREE.Mesh(safeGeo, safeMat);
-      safeRing.position.y = 0.35;
-      root.add(safeRing);
-      sharedGeometries.push(safeGeo);
-      sharedMaterials.push(safeMat);
-
-      const shoreGeo = new THREE.RingGeometry(
-        island.collisionRadius - 2,
-        island.collisionRadius + 1,
-        48,
-      );
-      shoreGeo.rotateX(-Math.PI / 2);
-      const shoreMat = new THREE.MeshBasicMaterial({
-        color: 0xcfe8e4,
-        transparent: true,
-        opacity: 0.3,
-        side: THREE.DoubleSide,
-      });
-      const shoreRing = new THREE.Mesh(shoreGeo, shoreMat);
-      shoreRing.position.y = 0.38;
-      root.add(shoreRing);
-      sharedGeometries.push(shoreGeo);
-      sharedMaterials.push(shoreMat);
-
-      const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
-      fallback.position.y = 10;
-      root.add(fallback);
-
-      const labelTex = createLabelTexture(`${island.name} · Safe Harbor`, "harbor");
-      const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
-      const label = new THREE.Sprite(labelMat);
-      const img = labelTex.image as HTMLCanvasElement;
-      const lh = 26;
-      label.scale.set((img.width / img.height) * lh, lh, 1);
-      label.position.set(0, 74, 0);
-      label.renderOrder = 9;
-      root.add(label);
-      sharedTextures.push(labelTex);
-      sharedMaterials.push(labelMat);
-
-      scene.add(root);
-      islandGroups.set(island.id, { root, fallback });
+    function clearMapScenery() {
+      while (mapGroup.children.length > 0) mapGroup.remove(mapGroup.children[0]);
+      islandGroups.clear();
+      portalRings.length = 0;
+      for (const geo of mapGeometries) geo.dispose();
+      for (const mat of mapMaterials) mat.dispose();
+      for (const tex of mapTextures) tex.dispose();
+      mapGeometries = [];
+      mapMaterials = [];
+      mapTextures = [];
     }
+
+    function buildMapScenery(mapId: MapId) {
+      clearMapScenery();
+      currentMapId = mapId;
+      const mapDef = MAPS[mapId];
+      oceanMat.color.setHex(mapDef.waterTintHex);
+      const cachedTown = registry.getCached("town_haven");
+
+      for (const island of mapDef.islands) {
+        const root = new THREE.Group();
+        root.position.set(island.x, 0, island.y);
+
+        const safeGeo = new THREE.RingGeometry(
+          island.safeZoneRadius - 4,
+          island.safeZoneRadius,
+          64,
+        );
+        safeGeo.rotateX(-Math.PI / 2);
+        const safeMat = new THREE.MeshBasicMaterial({
+          color: 0xd8b46f,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+        });
+        const safeRing = new THREE.Mesh(safeGeo, safeMat);
+        safeRing.position.y = 0.35;
+        root.add(safeRing);
+        mapGeometries.push(safeGeo);
+        mapMaterials.push(safeMat);
+
+        const shoreGeo = new THREE.RingGeometry(
+          island.collisionRadius - 2,
+          island.collisionRadius + 1,
+          48,
+        );
+        shoreGeo.rotateX(-Math.PI / 2);
+        const shoreMat = new THREE.MeshBasicMaterial({
+          color: 0xcfe8e4,
+          transparent: true,
+          opacity: 0.3,
+          side: THREE.DoubleSide,
+        });
+        const shoreRing = new THREE.Mesh(shoreGeo, shoreMat);
+        shoreRing.position.y = 0.38;
+        root.add(shoreRing);
+        mapGeometries.push(shoreGeo);
+        mapMaterials.push(shoreMat);
+
+        const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
+        fallback.position.y = 10;
+        let loaded = false;
+        if (cachedTown) {
+          root.add(cachedTown.clone(true));
+          loaded = true;
+        } else {
+          root.add(fallback);
+        }
+
+        const labelTex = createLabelTexture(`${island.name} · Safe Harbor`, "harbor");
+        const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
+        const label = new THREE.Sprite(labelMat);
+        const img = labelTex.image as HTMLCanvasElement;
+        const lh = 26;
+        label.scale.set((img.width / img.height) * lh, lh, 1);
+        label.position.set(0, 74, 0);
+        label.renderOrder = 9;
+        root.add(label);
+        mapTextures.push(labelTex);
+        mapMaterials.push(labelMat);
+
+        mapGroup.add(root);
+        islandGroups.set(island.id, { root, fallback, loaded });
+      }
+
+      for (const portal of mapDef.portals) {
+        const root = new THREE.Group();
+        root.position.set(portal.x, 0, portal.y);
+
+        const outerGeo = new THREE.RingGeometry(portal.radius - 6, portal.radius, 40);
+        outerGeo.rotateX(-Math.PI / 2);
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: 0x6fdbf0,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+        });
+        const outerRing = new THREE.Mesh(outerGeo, outerMat);
+        outerRing.position.y = 0.6;
+        root.add(outerRing);
+        portalRings.push(outerRing);
+
+        const innerGeo = new THREE.CircleGeometry(portal.radius - 8, 32);
+        innerGeo.rotateX(-Math.PI / 2);
+        const innerMat = new THREE.MeshBasicMaterial({
+          color: 0x20a4c4,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+        });
+        const innerDisc = new THREE.Mesh(innerGeo, innerMat);
+        innerDisc.position.y = 0.5;
+        root.add(innerDisc);
+
+        const labelTex = createLabelTexture(portal.label, "portal");
+        const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
+        const label = new THREE.Sprite(labelMat);
+        const img = labelTex.image as HTMLCanvasElement;
+        const lh = 24;
+        label.scale.set((img.width / img.height) * lh, lh, 1);
+        label.position.set(0, 44, 0);
+        label.renderOrder = 11;
+        root.add(label);
+
+        mapGeometries.push(outerGeo, innerGeo);
+        mapMaterials.push(outerMat, innerMat, labelMat);
+        mapTextures.push(labelTex);
+        mapGroup.add(root);
+      }
+    }
+
+    const registry = new ModelRegistry();
+    buildMapScenery("1-1");
 
     // Fallback blockout geometries
     const hullShape = new THREE.Shape();
@@ -835,7 +927,6 @@ export function SeaChart({
       label.scale.set((img.width / img.height) * height, height, 1);
     }
 
-    const registry = new ModelRegistry();
     const shipViews = new Map<string, ShipView>();
     const npcViews = new Map<string, NpcView>();
     const monsterViews = new Map<string, MonsterView>();
@@ -1071,9 +1162,11 @@ export function SeaChart({
     // Load Blender-authored .glb models asynchronously
     void registry.load("town_haven").then(proto => {
       if (!active || !proto) return;
-      for (const { root, fallback } of islandGroups.values()) {
-        root.remove(fallback);
-        root.add(proto.clone(true));
+      for (const entry of islandGroups.values()) {
+        if (entry.loaded) continue;
+        entry.root.remove(entry.fallback);
+        entry.root.add(proto.clone(true));
+        entry.loaded = true;
       }
     });
     for (const shipAsset of ["ship_cutter", "ship_corvette", "ship_frigate"] as const) {
@@ -1173,7 +1266,17 @@ export function SeaChart({
           return;
         }
 
-        // 2. Sail directly to clicked Drift Glitter
+        // 2. Sail directly into clicked Sea-Gate Portal
+        const activeMap = isValidMapId(state.mapId) ? MAPS[state.mapId] : MAPS["1-1"];
+        for (const portal of activeMap.portals) {
+          if (Math.hypot(portal.x - gx, portal.y - gz) <= portal.radius + 14) {
+            const parsed = destination({ x: Math.round(portal.x), y: Math.round(portal.y) });
+            if (parsed) onMove(parsed);
+            return;
+          }
+        }
+
+        // 3. Sail directly to clicked Drift Glitter
         for (const glitter of state.glitters.values()) {
           if (Math.hypot(glitter.x - gx, glitter.y - gz) <= 30) {
             const parsed = destination({ x: Math.round(glitter.x), y: Math.round(glitter.y) });
@@ -1224,6 +1327,15 @@ export function SeaChart({
               `-${ev.damage}${ev.sunk ? "!" : ""}`,
               ev.weapon === "harpoon" ? "#72f0c3" : "#ff9b70",
             );
+          } else if (ev.type === "board") {
+            spawnSplash(ev.toX, ev.toY, "loot");
+            spawnPopup(
+              ev.toX,
+              ev.toY,
+              `Boarded! -${ev.damage}`,
+              "#f7d469",
+              78,
+            );
           } else if (ev.type === "loot") {
             spawnSplash(ev.x, ev.y, "loot");
             const msg = ev.xp > 0 ? `+${ev.gold}g · +${ev.xp} XP` : `+${ev.gold}g`;
@@ -1239,6 +1351,13 @@ export function SeaChart({
 
       const gameRoom = room.current;
       const state = gameRoom?.state;
+      const activeMapId: MapId = state && isValidMapId(state.mapId) ? state.mapId : "1-1";
+      if (currentMapId !== activeMapId) {
+        buildMapScenery(activeMapId);
+      }
+      const portalPulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
+      for (const ring of portalRings) ring.scale.set(portalPulse, portalPulse, 1);
+
       const ships = state?.ships;
       const npcs = state?.npcs;
       const monsters = state?.monsters;
@@ -1652,6 +1771,7 @@ export function SeaChart({
         pop.material.dispose();
       }
       popups.length = 0;
+      clearMapScenery();
       registry.dispose();
       for (const geo of sharedGeometries) geo.dispose();
       for (const mat of sharedMaterials) mat.dispose();
@@ -1687,6 +1807,11 @@ export function SeaChart({
         if (event.key === "r" || event.key === "R") {
           event.preventDefault();
           onToggleRepair();
+          return;
+        }
+        if (event.key === "b" || event.key === "B") {
+          event.preventDefault();
+          onBoardTarget();
           return;
         }
         if (event.key === "Escape") {
@@ -1751,7 +1876,7 @@ export function SeaChart({
         {failed
           ? "Sea chart unavailable. You can still sail using the coordinate controls."
           : ready
-            ? "Click enemies to lock (F: Cannons · H: Harpoons · R: Repair). Sail over golden glitters for loot."
+            ? "Click enemies to lock (F: Cannons · H: Harpoons · B: Board · R: Repair). Cross cyan Sea Gates to reach new sectors."
             : "Preparing the sea chart…"}
       </p>
     </div>

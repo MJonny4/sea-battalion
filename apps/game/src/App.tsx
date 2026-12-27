@@ -3,20 +3,24 @@ import { Client, type Room } from "@colyseus/sdk";
 import {
   AMMO_CATALOG,
   COMBAT,
-  MAP_1_1,
+  MAPS,
   SEA,
   captainName,
   formatTargetId,
   isPointInSafeHarbor,
+  isValidMapId,
   parseTargetId,
   rankTitle,
+  roomNameForMap,
   safeHarborAt,
   type AmmoTypeId,
   type CaptainProfile,
   type CombatEvent,
   type CombatMode,
   type CommandError,
+  type MapId,
   type Point,
+  type PortalTransferEvent,
   type SeaState,
 } from "@seebataillon/shared";
 import { HarborPortal } from "./HarborPortal";
@@ -37,6 +41,7 @@ interface Captain extends Point {
   xp: number;
   rank: number;
   kills: number;
+  marines: number;
   targetId: string;
   combatMode: string;
   ammoType: string;
@@ -74,7 +79,9 @@ export function App() {
   const combatEvents = useRef<CombatEvent[]>([]);
   const generation = useRef(0);
   const lastMove = useRef(0);
+  const lastAuthOptions = useRef<{ name?: string; token?: string }>({});
   const [view, setView] = useState<"sea" | "harbor">("sea");
+  const [activeMapId, setActiveMapId] = useState<MapId>("1-1");
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<CaptainProfile | null>(null);
   const [phase, setPhase] = useState<"idle" | "joining" | "connected" | "leaving">("idle");
@@ -85,25 +92,28 @@ export function App() {
   const [monsters, setMonsters] = useState<MonsterSummary[]>([]);
   const [glitters, setGlitters] = useState<GlitterSummary[]>([]);
   const connected = phase === "connected";
+  const activeMap = MAPS[activeMapId] ?? MAPS["1-1"];
   const own = captains.find(captain => captain.id === room.current?.sessionId);
-  const safeHarbor = own ? safeHarborAt(own, MAP_1_1.islands) : null;
+  const safeHarbor = own ? safeHarborAt(own, activeMap.islands) : null;
 
-  // Check for existing Harbor session cookie on mount
-  const refreshProfile = useCallback(async (tokenOverride?: string | null) => {
-    try {
-      const headers: Record<string, string> = {};
-      const tok = tokenOverride ?? authToken;
-      if (tok) headers.Authorization = `Bearer ${tok}`;
-      const response = await fetch("/api/harbor/profile", { headers });
-      if (!response.ok) return null;
-      const data = (await response.json()) as { token: string; profile: CaptainProfile };
-      setAuthToken(data.token);
-      setProfile(data.profile);
-      return data.profile;
-    } catch {
-      return null;
-    }
-  }, [authToken]);
+  const refreshProfile = useCallback(
+    async (tokenOverride?: string | null) => {
+      try {
+        const headers: Record<string, string> = {};
+        const tok = tokenOverride ?? authToken;
+        if (tok) headers.Authorization = `Bearer ${tok}`;
+        const response = await fetch("/api/harbor/profile", { headers });
+        if (!response.ok) return null;
+        const data = (await response.json()) as { token: string; profile: CaptainProfile };
+        setAuthToken(data.token);
+        setProfile(data.profile);
+        return data.profile;
+      } catch {
+        return null;
+      }
+    },
+    [authToken],
+  );
 
   useEffect(() => {
     void refreshProfile(null);
@@ -118,132 +128,157 @@ export function App() {
 
   useEffect(() => {
     if (connected && view === "sea") document.getElementById("ocean-chart")?.focus();
-  }, [connected, view]);
+  }, [connected, view, activeMapId]);
 
-  async function launchSea(options: { name?: string; token?: string }) {
-    if (phase !== "idle") return;
-    const version = ++generation.current;
-    setPhase("joining");
-    setView("sea");
-    setError("");
-    combatEvents.current = [];
-    try {
-      const client = new Client(`${location.origin}${import.meta.env.DEV ? "/game" : ""}`);
-      const active = await client.joinOrCreate<SeaState>("sea", options);
-      if (generation.current !== version) {
-        await active.leave();
-        return;
+  const launchSea = useCallback(
+    async (
+      options: { name?: string; token?: string; fromMapId?: MapId },
+      targetMapId: MapId = "1-1",
+    ) => {
+      const version = ++generation.current;
+      const previous = room.current;
+      room.current = null;
+      if (previous) {
+        await previous.leave().catch(() => {});
       }
-      active.reconnection.enabled = false;
-      room.current = active;
-      const update = () => {
-        if (room.current !== active || !active.state?.ships?.has(active.sessionId)) return;
-        setCaptains(
-          [...active.state.ships].map(([id, ship]) => ({
-            id,
-            name: ship.name,
-            shipAssetId: ship.shipAssetId,
-            x: ship.x,
-            y: ship.y,
-            destinationX: ship.destinationX,
-            destinationY: ship.destinationY,
-            hp: ship.hp,
-            maxHp: ship.maxHp,
-            gold: ship.gold,
-            xp: ship.xp,
-            rank: ship.rank,
-            kills: ship.kills,
-            targetId: ship.targetId,
-            combatMode: ship.combatMode,
-            ammoType: ship.ammoType,
-            harpoonType: ship.harpoonType,
-            chainShotCount: ship.chainShotCount,
-            incendiaryShotCount: ship.incendiaryShotCount,
-            barbedHarpoonCount: ship.barbedHarpoonCount,
-            repairing: ship.repairing,
-          })),
-        );
-        setNpcs(
-          active.state.npcs
-            ? [...active.state.npcs].map(([id, npc]) => ({
-                id,
-                name: npc.name,
-                tier: npc.tier,
-                x: npc.x,
-                y: npc.y,
-                hp: npc.hp,
-                maxHp: npc.maxHp,
-                aggressive: npc.aggressive,
-              }))
-            : [],
-        );
-        setMonsters(
-          active.state.monsters
-            ? [...active.state.monsters].map(([id, m]) => ({
-                id,
-                name: m.name,
-                x: m.x,
-                y: m.y,
-                hp: m.hp,
-                maxHp: m.maxHp,
-              }))
-            : [],
-        );
-        setGlitters(
-          active.state.glitters
-            ? [...active.state.glitters].map(([id, g]) => ({
-                id,
-                kind: g.kind,
-                x: g.x,
-                y: g.y,
-                gold: g.gold,
-              }))
-            : [],
-        );
-        setPhase("connected");
-      };
-      const disconnected = () => {
-        if (room.current !== active) return;
-        room.current = null;
-        combatEvents.current = [];
-        setCaptains([]);
-        setNpcs([]);
-        setMonsters([]);
-        setGlitters([]);
-        setPhase("idle");
-        setError("Connection lost. Your guest voyage ended. Set sail to start again.");
-        void active.leave().catch(() => {});
-      };
-      active.onStateChange(update);
-      active.onDrop(disconnected);
-      active.onLeave(disconnected);
-      active.onError(() => {
-        if (room.current === active) {
-          setError("The server reported a connection error. Leave the sea and try again.");
+      if (generation.current !== version) return;
+
+      lastAuthOptions.current = options.token ? { token: options.token } : { name: options.name };
+      setPhase("joining");
+      setView("sea");
+      setActiveMapId(targetMapId);
+      setError("");
+      combatEvents.current = [];
+
+      try {
+        const client = new Client(`${location.origin}${import.meta.env.DEV ? "/game" : ""}`);
+        const roomName = roomNameForMap(targetMapId);
+        const active = await client.joinOrCreate<SeaState>(roomName, options);
+        if (generation.current !== version) {
+          await active.leave();
+          return;
         }
-      });
-      active.onMessage("commandError", (result: CommandError) => {
-        if (room.current === active) setError(result.message);
-      });
-      active.onMessage("combatEvent", (ev: CombatEvent) => {
-        if (room.current === active) combatEvents.current.push(ev);
-      });
-      update();
-    } catch {
-      if (generation.current === version) {
-        setPhase("idle");
-        setError(
-          "Could not launch. Check that the local game server is running, then try Set sail again.",
-        );
+        active.reconnection.enabled = false;
+        room.current = active;
+        const update = () => {
+          if (room.current !== active || !active.state?.ships?.has(active.sessionId)) return;
+          if (isValidMapId(active.state.mapId)) {
+            setActiveMapId(active.state.mapId);
+          }
+          setCaptains(
+            [...active.state.ships].map(([id, ship]) => ({
+              id,
+              name: ship.name,
+              shipAssetId: ship.shipAssetId,
+              x: ship.x,
+              y: ship.y,
+              destinationX: ship.destinationX,
+              destinationY: ship.destinationY,
+              hp: ship.hp,
+              maxHp: ship.maxHp,
+              gold: ship.gold,
+              xp: ship.xp,
+              rank: ship.rank,
+              kills: ship.kills,
+              marines: ship.marines,
+              targetId: ship.targetId,
+              combatMode: ship.combatMode,
+              ammoType: ship.ammoType,
+              harpoonType: ship.harpoonType,
+              chainShotCount: ship.chainShotCount,
+              incendiaryShotCount: ship.incendiaryShotCount,
+              barbedHarpoonCount: ship.barbedHarpoonCount,
+              repairing: ship.repairing,
+            })),
+          );
+          setNpcs(
+            active.state.npcs
+              ? [...active.state.npcs].map(([id, npc]) => ({
+                  id,
+                  name: npc.name,
+                  tier: npc.tier,
+                  x: npc.x,
+                  y: npc.y,
+                  hp: npc.hp,
+                  maxHp: npc.maxHp,
+                  aggressive: npc.aggressive,
+                }))
+              : [],
+          );
+          setMonsters(
+            active.state.monsters
+              ? [...active.state.monsters].map(([id, m]) => ({
+                  id,
+                  name: m.name,
+                  x: m.x,
+                  y: m.y,
+                  hp: m.hp,
+                  maxHp: m.maxHp,
+                }))
+              : [],
+          );
+          setGlitters(
+            active.state.glitters
+              ? [...active.state.glitters].map(([id, g]) => ({
+                  id,
+                  kind: g.kind,
+                  x: g.x,
+                  y: g.y,
+                  gold: g.gold,
+                }))
+              : [],
+          );
+          setPhase("connected");
+        };
+        const disconnected = () => {
+          if (room.current !== active) return;
+          room.current = null;
+          combatEvents.current = [];
+          setCaptains([]);
+          setNpcs([]);
+          setMonsters([]);
+          setGlitters([]);
+          setPhase("idle");
+          setError("Connection lost. Your guest voyage ended. Set sail to start again.");
+          void active.leave().catch(() => {});
+        };
+        active.onStateChange(update);
+        active.onDrop(disconnected);
+        active.onLeave(disconnected);
+        active.onError(() => {
+          if (room.current === active) {
+            setError("The server reported a connection error. Leave the sea and try again.");
+          }
+        });
+        active.onMessage("commandError", (result: CommandError) => {
+          if (room.current === active) setError(result.message);
+        });
+        active.onMessage("combatEvent", (ev: CombatEvent) => {
+          if (room.current === active) combatEvents.current.push(ev);
+        });
+        active.onMessage("portalTransfer", (ev: PortalTransferEvent) => {
+          if (room.current !== active) return;
+          const opts = { ...lastAuthOptions.current, fromMapId: ev.fromMapId };
+          void launchSea(opts, ev.targetMapId);
+        });
+        update();
+      } catch {
+        if (generation.current === version) {
+          setPhase("idle");
+          setError(
+            "Could not launch. Check that the local game server is running, then try Set sail again.",
+          );
+        }
       }
-    }
-  }
+    },
+    [],
+  );
 
   async function join(event: FormEvent) {
     event.preventDefault();
     if (phase !== "idle") return;
     if (authToken && profile) {
-      await launchSea({ token: authToken });
+      await launchSea({ token: authToken }, profile.currentMapId ?? "1-1");
       return;
     }
     const cleaned = captainName(name);
@@ -253,7 +288,7 @@ export function App() {
       );
       return;
     }
-    await launchSea({ name: cleaned });
+    await launchSea({ name: cleaned }, "1-1");
   }
 
   async function leave(openHarbor = false) {
@@ -293,6 +328,7 @@ export function App() {
     }
     setAuthToken(null);
     setProfile(null);
+    setActiveMapId("1-1");
     setError("");
   }
 
@@ -312,6 +348,18 @@ export function App() {
   const setCombatMode = useCallback((mode: CombatMode) => {
     if (!room.current) return;
     room.current.send("setCombatMode", { mode });
+    setError("");
+  }, []);
+
+  const boardTarget = useCallback(() => {
+    if (!room.current) return;
+    room.current.send("boardTarget", {});
+    setError("");
+  }, []);
+
+  const usePortal = useCallback((portalId: string) => {
+    if (!room.current) return;
+    room.current.send("usePortal", { portalId });
     setError("");
   }, []);
 
@@ -357,7 +405,7 @@ export function App() {
           hp: npc.hp,
           maxHp: npc.maxHp,
           distance: Math.round(Math.hypot(npc.x - own.x, npc.y - own.y)),
-          inSafeHarbor: isPointInSafeHarbor(npc, MAP_1_1.islands),
+          inSafeHarbor: isPointInSafeHarbor(npc, activeMap.islands),
         };
       }
     } else if (lockedParsed.kind === "monster") {
@@ -370,7 +418,7 @@ export function App() {
           hp: m.hp,
           maxHp: m.maxHp,
           distance: Math.round(Math.hypot(m.x - own.x, m.y - own.y)),
-          inSafeHarbor: isPointInSafeHarbor(m, MAP_1_1.islands),
+          inSafeHarbor: isPointInSafeHarbor(m, activeMap.islands),
         };
       }
     } else if (lockedParsed.kind === "ship") {
@@ -383,7 +431,7 @@ export function App() {
           hp: s.hp,
           maxHp: s.maxHp,
           distance: Math.round(Math.hypot(s.x - own.x, s.y - own.y)),
-          inSafeHarbor: isPointInSafeHarbor(s, MAP_1_1.islands),
+          inSafeHarbor: isPointInSafeHarbor(s, activeMap.islands),
         };
       }
     }
@@ -394,9 +442,23 @@ export function App() {
     ? ""
     : safeHarbor || lockedTarget.inSafeHarbor
       ? "Weapons locked in Safe Harbor"
-      : lockedTarget.distance <= maxWeaponRange
-        ? `In range (${lockedTarget.distance} / ${maxWeaponRange})`
-        : `Out of range (${lockedTarget.distance} / ${maxWeaponRange})`;
+      : lockedTarget.kind === "ship" && activeMap.pvpMode !== "full"
+        ? "PvP protected in coastal sector"
+        : lockedTarget.distance <= maxWeaponRange
+          ? `In range (${lockedTarget.distance} / ${maxWeaponRange})`
+          : `Out of range (${lockedTarget.distance} / ${maxWeaponRange})`;
+
+  const canBoardNow = Boolean(
+    own &&
+      lockedTarget &&
+      lockedTarget.kind !== "monster" &&
+      !safeHarbor &&
+      !lockedTarget.inSafeHarbor &&
+      (lockedTarget.kind !== "ship" || activeMap.pvpMode === "full") &&
+      own.marines >= COMBAT.boardingMinMarines &&
+      lockedTarget.hp <= lockedTarget.maxHp * COMBAT.boardingMaxTargetHpRatio &&
+      lockedTarget.distance <= COMBAT.boardingRange,
+  );
 
   const minimapContacts: MinimapContact[] = [
     ...glitters.map(g => ({ id: g.id, x: g.x, y: g.y, kind: "glitter" as const })),
@@ -487,7 +549,9 @@ export function App() {
             onProfileChange={setProfile}
             onLogout={logout}
             onSetSail={() => {
-              if (authToken) void launchSea({ token: authToken });
+              if (authToken && profile) {
+                void launchSea({ token: authToken }, profile.currentMapId ?? "1-1");
+              }
             }}
           />
         ) : (
@@ -543,7 +607,7 @@ export function App() {
               </form>
               <p>
                 {profile
-                  ? "Authenticated voyage · Gold, XP, ammo, and contract progress save automatically."
+                  ? "Authenticated voyage · Gold, XP, ammo, sector, and contract progress save automatically."
                   : "Guest voyage · Your ship leaves with you. Sign in via Harbor Portal to save progress."}
               </p>
               <p className="error" role="alert">
@@ -554,10 +618,20 @@ export function App() {
               <section className="chart-frame" aria-labelledby="sea-heading">
                 <div className="chart-heading">
                   <div>
-                    <h2 id="sea-heading">{MAP_1_1.name}</h2>
-                    <p>Port Alder safe harbor · Open-sea combat &amp; hunting</p>
+                    <h2 id="sea-heading">{activeMap.name}</h2>
+                    <p>
+                      {activeMap.islands[0].name} safe harbor · {activeMap.region}
+                    </p>
                   </div>
-                  <span>Sector {MAP_1_1.code}</span>
+                  <div className="chart-badges">
+                    <span
+                      id="pvp-badge"
+                      className={activeMap.pvpMode === "full" ? "pvp-badge pvp-full" : "pvp-badge"}
+                    >
+                      {activeMap.pvpMode === "full" ? "Contested · Full PvP" : "Coastal PvE"}
+                    </span>
+                    <span id="sector-code">Sector {activeMap.code}</span>
+                  </div>
                 </div>
                 <SeaChart
                   room={room}
@@ -565,12 +639,13 @@ export function App() {
                   onMove={move}
                   onSelectTarget={selectTarget}
                   onSetCombatMode={setCombatMode}
+                  onBoardTarget={boardTarget}
                   onToggleRepair={toggleRepair}
                 />
                 <div className="chart-caption">
                   <p>
                     Click water to sail, enemies to lock. Keys: Arrows steer · F Cannons · H
-                    Harpoons · R Repair.
+                    Harpoons · B Board · R Repair.
                   </p>
                   <span>1600 × 1000 sea units</span>
                 </div>
@@ -624,6 +699,14 @@ export function App() {
                         }
                       >
                         {own?.combatMode === "harpoon" ? "Stop Harpoons" : "Launch Harpoons"}
+                      </button>
+                      <button
+                        type="button"
+                        id="board-btn"
+                        disabled={!canBoardNow}
+                        onClick={boardTarget}
+                      >
+                        Board Ship
                       </button>
                       <button
                         type="button"
@@ -721,7 +804,7 @@ export function App() {
                           ? "—"
                           : safeHarbor
                             ? `Safe Harbor · ${safeHarbor.name}`
-                            : `Open Sea · ${MAP_1_1.name}`}
+                            : `Open Sea · ${activeMap.name}`}
                       </dd>
                     </div>
                     <div>
@@ -734,8 +817,16 @@ export function App() {
                     </div>
                     <div>
                       <dt>Kills</dt>
-                      <dd id="own-kills">{own ? String(own.kills) : "—"}</dd>
+                      <dd id="own-kills">
+                        {own ? String(own.kills) : "—"}
+                      </dd>
                     </div>
+                    {own && (
+                      <div>
+                        <dt>Boarding Marines</dt>
+                        <dd id="own-marines">{own.marines}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Position</dt>
                       <dd>{own ? `${Math.round(own.x)}, ${Math.round(own.y)}` : "—"}</dd>
@@ -786,6 +877,7 @@ export function App() {
                 <section aria-labelledby="minimap-heading">
                   <h2 id="minimap-heading">Minimap</h2>
                   <Minimap
+                    mapDef={activeMap}
                     captains={captains}
                     contacts={minimapContacts}
                     ownId={own?.id}
@@ -793,6 +885,40 @@ export function App() {
                     onMove={move}
                   />
                 </section>
+                {connected && (
+                  <section aria-labelledby="portals-heading">
+                    <h2 id="portals-heading">Sea gates</h2>
+                    <ul id="portals-list" className="portals-list">
+                      {activeMap.portals.map(portal => {
+                        const dist = own
+                          ? Math.round(Math.hypot(own.x - portal.x, own.y - portal.y))
+                          : 9999;
+                        const readyToCross = dist <= portal.radius + 45;
+                        return (
+                          <li key={portal.id} data-portal-id={portal.id}>
+                            <div className="contact-info">
+                              <strong>{portal.label}</strong>
+                              <span>
+                                ({portal.x}, {portal.y}) · {dist}u away
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="contact-lock-btn"
+                              onClick={() =>
+                                readyToCross
+                                  ? usePortal(portal.id)
+                                  : move({ x: portal.x, y: portal.y })
+                              }
+                            >
+                              {readyToCross ? "Cross Gate" : "Sail to Gate"}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
                 {connected && (
                   <section aria-labelledby="contacts-heading">
                     <h2 id="contacts-heading">Nearby contacts</h2>

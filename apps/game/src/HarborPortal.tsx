@@ -2,6 +2,10 @@ import { useState, type FormEvent } from "react";
 import {
   AMMO_CATALOG,
   CANNON_CATALOG,
+  CREW_CATALOG,
+  EQUIPMENT_CATALOG,
+  MAPS,
+  MARINE_BUNDLE,
   QUEST_CATALOG,
   SHIP_HULLS,
   computeShipStats,
@@ -9,12 +13,14 @@ import {
   rankTitle,
   type CannonId,
   type CaptainProfile,
+  type CrewSpecialistId,
+  type EquipmentId,
   type LimitedAmmoId,
   type QuestId,
   type ShipHullId,
 } from "@seebataillon/shared";
 
-type HarborTab = "overview" | "shipyard" | "foundry" | "quests";
+type HarborTab = "overview" | "shipyard" | "foundry" | "tavern" | "exchange" | "quests";
 
 async function apiPost<T>(
   path: string,
@@ -109,7 +115,7 @@ export function HarborPortal({
           <h2 id="harbor-auth-heading">Port Alder Harbor Portal</h2>
           <p>
             Create a Captain commission to save your Gold, XP, Rank, upgraded ships, cannons,
-            special ammunition, and active contracts between voyages.
+            crew specialists, equipment, special ammunition, and active contracts between voyages.
           </p>
         </div>
 
@@ -203,6 +209,7 @@ export function HarborPortal({
 
   const stats = computeShipStats(profile);
   const activeHull = SHIP_HULLS[profile.activeShipId];
+  const currentMap = MAPS[profile.currentMapId] ?? MAPS["1-1"];
   const totalCannons =
     (profile.cannons.iron_six_pounder ?? 0) + (profile.cannons.brass_twelve_pounder ?? 0);
 
@@ -213,7 +220,7 @@ export function HarborPortal({
           <h2 id="harbor-heading">Port Alder · {profile.captainName}</h2>
           <p id="harbor-summary">
             Rank {profile.rank} ({rankTitle(profile.rank)}) · {profile.gold}g · {profile.xp} XP ·{" "}
-            {activeHull.name}
+            {activeHull.name} · Sector {currentMap.code}
           </p>
         </div>
         <div className="harbor-header-actions">
@@ -257,6 +264,24 @@ export function HarborPortal({
         <button
           type="button"
           role="tab"
+          aria-selected={tab === "tavern"}
+          className={tab === "tavern" ? "tab-active" : undefined}
+          onClick={() => setTab("tavern")}
+        >
+          Salt &amp; Anchor Tavern
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "exchange"}
+          className={tab === "exchange" ? "tab-active" : undefined}
+          onClick={() => setTab("exchange")}
+        >
+          Salvage Exchange
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={tab === "quests"}
           className={tab === "quests" ? "tab-active" : undefined}
           onClick={() => setTab("quests")}
@@ -294,6 +319,12 @@ export function HarborPortal({
                 <dd>{stats.cannonDamage} dmg</dd>
               </div>
               <div>
+                <dt>Reload · Repair</dt>
+                <dd>
+                  {(stats.cannonReloadMs / 1000).toFixed(2)}s · {stats.repairPerSecond} HP/s
+                </dd>
+              </div>
+              <div>
                 <dt>Cannon slots</dt>
                 <dd>
                   {totalCannons} / {stats.cannonSlots} fitted
@@ -302,12 +333,18 @@ export function HarborPortal({
             </dl>
           </article>
           <article className="harbor-card">
-            <h3>Service Record</h3>
+            <h3>Service Record &amp; Sector</h3>
             <dl>
               <div>
                 <dt>Rank</dt>
                 <dd>
                   {profile.rank} — {rankTitle(profile.rank)}
+                </dd>
+              </div>
+              <div>
+                <dt>Last sector</dt>
+                <dd>
+                  {currentMap.code} · {currentMap.name}
                 </dd>
               </div>
               <div>
@@ -325,19 +362,30 @@ export function HarborPortal({
             </dl>
           </article>
           <article className="harbor-card">
-            <h3>Special Ordnance</h3>
+            <h3>Crew &amp; Boarding Marines</h3>
             <dl>
               <div>
-                <dt>Chain Shot</dt>
-                <dd>{profile.ammo.chain_shot}</dd>
+                <dt>Boarding marines</dt>
+                <dd>
+                  {profile.marines} / {MARINE_BUNDLE.maxMarines}
+                </dd>
               </div>
               <div>
-                <dt>Incendiary Shot</dt>
-                <dd>{profile.ammo.incendiary_shot}</dd>
+                <dt>Specialists aboard</dt>
+                <dd>{profile.crew.length} / 4</dd>
               </div>
               <div>
-                <dt>Barbed Harpoons</dt>
-                <dd>{profile.ammo.barbed_harpoon}</dd>
+                <dt>Gold · XP bonuses</dt>
+                <dd>
+                  {Math.round(stats.goldMultiplier * 100)}% · {Math.round(stats.xpMultiplier * 100)}%
+                </dd>
+              </div>
+              <div>
+                <dt>Chain · Incendiary · Barbed</dt>
+                <dd>
+                  {profile.ammo.chain_shot} · {profile.ammo.incendiary_shot} ·{" "}
+                  {profile.ammo.barbed_harpoon}
+                </dd>
               </div>
             </dl>
           </article>
@@ -404,9 +452,7 @@ export function HarborPortal({
                       )
                     }
                   >
-                    {locked
-                      ? `Requires Rank ${spec.minRank}`
-                      : `Buy ${spec.name} (${spec.price}g)`}
+                    {locked ? `Requires Rank ${spec.minRank}` : `Buy ${spec.name} (${spec.price}g)`}
                   </button>
                 )}
               </article>
@@ -494,6 +540,178 @@ export function HarborPortal({
                 >
                   Buy {spec.name} ({spec.price}g)
                 </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === "tavern" && (
+        <div className="harbor-grid">
+          <article className="harbor-card" data-tavern-item="marines">
+            <h3>Boarding Marines Squad</h3>
+            <p>
+              Close-range fighters able to grapple and board weakened enemy ships (50% HP or lower,
+              within 95 units) for heavy damage and bonus salvage Gold.
+            </p>
+            <dl>
+              <div>
+                <dt>Aboard</dt>
+                <dd id="harbor-marines">
+                  {profile.marines} / {MARINE_BUNDLE.maxMarines}
+                </dd>
+              </div>
+              <div>
+                <dt>Squad size</dt>
+                <dd>+{MARINE_BUNDLE.squadSize} marines</dd>
+              </div>
+            </dl>
+            <button
+              type="button"
+              disabled={
+                working ||
+                profile.marines >= MARINE_BUNDLE.maxMarines ||
+                profile.gold < MARINE_BUNDLE.price
+              }
+              onClick={() =>
+                void runAction(
+                  "/api/harbor/tavern/hire-marines",
+                  {},
+                  `Hired ${MARINE_BUNDLE.squadSize} Boarding Marines.`,
+                )
+              }
+            >
+              {profile.marines >= MARINE_BUNDLE.maxMarines
+                ? "Company Full"
+                : `Hire ${MARINE_BUNDLE.squadSize} Marines (${MARINE_BUNDLE.price}g)`}
+            </button>
+          </article>
+
+          {(Object.keys(CREW_CATALOG) as CrewSpecialistId[]).map(id => {
+            const spec = CREW_CATALOG[id];
+            const hired = profile.crew.includes(id);
+            const cantAfford = !hired && profile.gold < spec.price;
+            return (
+              <article key={id} className="harbor-card" data-specialist-id={id}>
+                <h3>{spec.name}</h3>
+                <p>{spec.description}</p>
+                <dl>
+                  <div>
+                    <dt>Bonus</dt>
+                    <dd>{spec.bonusText}</dd>
+                  </div>
+                </dl>
+                {hired ? (
+                  <button type="button" disabled>
+                    Aboard Ship
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={working || cantAfford}
+                    onClick={() =>
+                      void runAction(
+                        "/api/harbor/tavern/hire-specialist",
+                        { specialistId: id },
+                        `${spec.name} joined your crew.`,
+                      )
+                    }
+                  >
+                    Hire {spec.name} ({spec.price}g)
+                  </button>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === "exchange" && (
+        <div className="harbor-grid">
+          {(Object.keys(EQUIPMENT_CATALOG) as EquipmentId[]).map(id => {
+            const spec = EQUIPMENT_CATALOG[id];
+            const owned = profile.ownedEquipment.includes(id);
+            const equipped = profile.equipment[spec.slot] === id;
+            const cantAfford = !owned && profile.gold < spec.price;
+            const slotLabel =
+              spec.slot === "sails"
+                ? "Sails"
+                : spec.slot === "plating"
+                  ? "Hull Plating"
+                  : "Figurehead";
+            return (
+              <article key={id} className="harbor-card" data-equipment-id={id}>
+                <h3>{spec.name}</h3>
+                <p>{spec.description}</p>
+                <dl>
+                  <div>
+                    <dt>Slot</dt>
+                    <dd>{slotLabel}</dd>
+                  </div>
+                  {spec.bonusHp > 0 && (
+                    <div>
+                      <dt>Hull HP</dt>
+                      <dd>+{spec.bonusHp}</dd>
+                    </div>
+                  )}
+                  {spec.bonusSpeed > 0 && (
+                    <div>
+                      <dt>Speed</dt>
+                      <dd>+{spec.bonusSpeed} u/s</dd>
+                    </div>
+                  )}
+                  {spec.speedMultiplier > 1 && (
+                    <div>
+                      <dt>Speed bonus</dt>
+                      <dd>+{Math.round((spec.speedMultiplier - 1) * 100)}%</dd>
+                    </div>
+                  )}
+                  {spec.bonusCannonDamage > 0 && (
+                    <div>
+                      <dt>Cannon dmg</dt>
+                      <dd>+{spec.bonusCannonDamage}</dd>
+                    </div>
+                  )}
+                  {spec.xpMultiplier > 1 && (
+                    <div>
+                      <dt>XP bonus</dt>
+                      <dd>+{Math.round((spec.xpMultiplier - 1) * 100)}%</dd>
+                    </div>
+                  )}
+                </dl>
+                {equipped ? (
+                  <button type="button" disabled>
+                    Equipped
+                  </button>
+                ) : owned ? (
+                  <button
+                    type="button"
+                    disabled={working}
+                    onClick={() =>
+                      void runAction(
+                        "/api/harbor/exchange/equip",
+                        { itemId: id },
+                        `Equipped ${spec.name}.`,
+                      )
+                    }
+                  >
+                    Equip {spec.name}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={working || cantAfford}
+                    onClick={() =>
+                      void runAction(
+                        "/api/harbor/exchange/buy",
+                        { itemId: id },
+                        `Purchased and equipped ${spec.name}.`,
+                      )
+                    }
+                  >
+                    Buy {spec.name} ({spec.price}g)
+                  </button>
+                )}
               </article>
             );
           })}

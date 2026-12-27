@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { MAP_1_1, SEA, destination, type Point } from "@seebataillon/shared";
+import { MAPS, SEA, destination, type Point, type SeaMapDefinition } from "@seebataillon/shared";
 
 export interface MinimapCaptain extends Point {
   id: string;
@@ -15,12 +15,14 @@ export interface MinimapContact extends Point {
 }
 
 export function Minimap({
+  mapDef = MAPS["1-1"],
   captains,
   contacts = [],
   ownId,
   disabled,
   onMove,
 }: {
+  mapDef?: SeaMapDefinition;
   captains: MinimapCaptain[];
   contacts?: MinimapContact[];
   ownId: string | undefined;
@@ -49,7 +51,7 @@ export function Minimap({
         className={`minimap${disabled ? " minimap-disabled" : ""}`}
         viewBox={`0 0 ${SEA.width} ${SEA.height}`}
         role="img"
-        aria-label="Sea chart minimap. Click to set a course."
+        aria-label={`Sea chart minimap for ${mapDef.name}. Click to set a course.`}
         onClick={handleClick}
       >
         <rect x={0} y={0} width={SEA.width} height={SEA.height} fill="#123a41" />
@@ -77,7 +79,7 @@ export function Minimap({
             strokeWidth={6}
           />
         ))}
-        {MAP_1_1.islands.map(island => (
+        {mapDef.islands.map(island => (
           <g key={island.id}>
             <circle
               cx={island.x}
@@ -96,6 +98,19 @@ export function Minimap({
               r={island.collisionRadius}
               fill="#6f7d55"
               stroke="#cbb48a"
+              strokeWidth={12}
+            />
+          </g>
+        ))}
+        {mapDef.portals.map(portal => (
+          <g key={portal.id}>
+            <circle
+              cx={portal.x}
+              cy={portal.y}
+              r={portal.radius}
+              fill="#20a4c4"
+              fillOpacity={0.28}
+              stroke="#6fdbf0"
               strokeWidth={12}
             />
           </g>
@@ -174,7 +189,7 @@ export function Minimap({
         />
       </svg>
       <p className="minimap-caption">
-        {disabled ? "Set sail to navigate with the minimap." : "Click anywhere to plot a course."}
+        {disabled ? "Set sail to navigate with the minimap." : "Click anywhere to plot a course. Cyan rings are Sea Gates."}
       </p>
     </div>
   );

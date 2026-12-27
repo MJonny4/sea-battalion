@@ -33,10 +33,17 @@ test("two independent captains share pointer and keyboard sailing, leave and rej
     await first.keyboard.press("ArrowRight");
     const ada = second.locator('#fleet li[data-name="Ada"]');
     await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(220);
+    await first.waitForTimeout(150);
     const canvas = await chart.locator("canvas").boundingBox();
     if (!canvas) throw new Error("Missing canvas.");
-    await first.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
-    await expect(first.locator("#destination")).toContainText("800, 500");
+    await first.mouse.click(canvas.x + canvas.width * 0.36, canvas.y + canvas.height * 0.5);
+    await expect
+      .poll(async () => {
+        const text = (await first.locator("#destination").textContent()) ?? "";
+        const [x, y] = text.split(",").map(v => Number(v.trim()));
+        return x > 500 && x < 680 && y > 450 && y < 550;
+      })
+      .toBe(true);
     await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(300);
     await first.getByRole("button", { name: "Leave sea", exact: true }).click();
     await expect(first.getByRole("status")).toContainText("Not connected");

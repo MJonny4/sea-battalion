@@ -2,7 +2,7 @@ import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   AMMO_CATALOG,
   COMBAT,
-  MAP_1_1,
+  MAPS,
   MONSTER_ARCHETYPES,
   NPC_ARCHETYPES,
   SEA,
@@ -11,38 +11,50 @@ import {
   SeaMonster,
   SeaState,
   Ship,
+  arrivalPointForMap,
   canAttackTarget,
+  canBoardTarget,
   captainName,
   computeDamage,
   computeShipStats,
   destination,
   formatTargetId,
   isPointInSafeHarbor,
+  isValidMapId,
   parseTargetId,
   resolveIslandCollision,
   safeHarborRespawnPoint,
   stepMovement,
   validateAmmoSelection,
+  validateBoardCommand,
   validateCombatMode,
   validateRepairToggle,
   validateSelectTarget,
+  validateUsePortal,
   type AmmoTypeId,
   type CombatEvent,
   type LimitedAmmoId,
+  type MapId,
+  type MapPortal,
   type MonsterArchetypeId,
   type NpcArchetypeId,
   type Point,
+  type PortalTransferEvent,
   type QuestProgress,
+  type SeaMapDefinition,
 } from "@seebataillon/shared";
 import type { GameStore } from "./db.ts";
 
 interface SeaRoomOptions {
   store?: GameStore;
+  mapId?: MapId;
 }
 
 interface ShipRuntime {
   accountId: string | null;
+  joinedAtMs: number;
   lastFireAt: number;
+  lastBoardAt: number;
   lastDamagedAt: number;
   slowUntilMs: number;
   slowFactor: number;
@@ -50,8 +62,13 @@ interface ShipRuntime {
   repairEmitAccum: number;
   speed: number;
   cannonDamage: number;
+  cannonReloadMs: number;
+  repairPerSecond: number;
+  goldMultiplier: number;
+  xpMultiplier: number;
   harpoonDamage: number;
   respawnIndex: number;
+  transferring: boolean;
   activeQuest: QuestProgress | null;
 }
 
@@ -91,111 +108,6 @@ interface RespawnEntry {
   readyAt: number;
 }
 
-const INITIAL_NPCS: ReadonlyArray<{
-  id: string;
-  archetype: NpcArchetypeId;
-  home: Point;
-  waypoints: Point[];
-}> = [
-  {
-    id: "npc_skiff_1",
-    archetype: "reef_skiff",
-    home: { x: 760, y: 260 },
-    waypoints: [
-      { x: 720, y: 220 },
-      { x: 880, y: 280 },
-      { x: 760, y: 360 },
-    ],
-  },
-  {
-    id: "npc_skiff_2",
-    archetype: "reef_skiff",
-    home: { x: 940, y: 760 },
-    waypoints: [
-      { x: 860, y: 740 },
-      { x: 1020, y: 790 },
-      { x: 920, y: 690 },
-    ],
-  },
-  {
-    id: "npc_raider_1",
-    archetype: "salt_raider",
-    home: { x: 1260, y: 300 },
-    waypoints: [
-      { x: 1210, y: 240 },
-      { x: 1380, y: 310 },
-      { x: 1260, y: 400 },
-    ],
-  },
-  {
-    id: "npc_raider_2",
-    archetype: "salt_raider",
-    home: { x: 1320, y: 760 },
-    waypoints: [
-      { x: 1260, y: 700 },
-      { x: 1410, y: 760 },
-      { x: 1300, y: 840 },
-    ],
-  },
-];
-
-const INITIAL_MONSTERS: ReadonlyArray<{
-  id: string;
-  archetype: MonsterArchetypeId;
-  home: Point;
-  waypoints: Point[];
-}> = [
-  {
-    id: "monster_serpent_1",
-    archetype: "kelp_stalker",
-    home: { x: 860, y: 520 },
-    waypoints: [
-      { x: 800, y: 480 },
-      { x: 930, y: 540 },
-      { x: 840, y: 600 },
-    ],
-  },
-  {
-    id: "monster_serpent_2",
-    archetype: "kelp_stalker",
-    home: { x: 1180, y: 540 },
-    waypoints: [
-      { x: 1120, y: 500 },
-      { x: 1260, y: 560 },
-      { x: 1160, y: 620 },
-    ],
-  },
-];
-
-const AMBIENT_GLITTER_SPOTS: ReadonlyArray<Point> = [
-  { x: 660, y: 420 },
-  { x: 740, y: 680 },
-  { x: 1020, y: 300 },
-  { x: 1080, y: 660 },
-  { x: 1360, y: 520 },
-  { x: 1460, y: 240 },
-  { x: 1440, y: 820 },
-  { x: 880, y: 180 },
-];
-
-function clampOpenSea(point: Point): Point {
-  const resolved = resolveIslandCollision(point, SEA.radius, MAP_1_1.islands);
-  const port = MAP_1_1.islands[0];
-  const dx = resolved.x - port.x;
-  const dy = resolved.y - port.y;
-  const dist = Math.hypot(dx, dy);
-  const minSafe = port.safeZoneRadius + 24;
-  if (dist < minSafe) {
-    const ux = dist === 0 ? 1 : dx / dist;
-    const uy = dist === 0 ? 0 : dy / dist;
-    return {
-      x: Math.max(SEA.radius, Math.min(SEA.width - SEA.radius, port.x + ux * minSafe)),
-      y: Math.max(SEA.radius, Math.min(SEA.height - SEA.radius, port.y + uy * minSafe)),
-    };
-  }
-  return resolved;
-}
-
 function getAmmoStock(ship: Ship, ammoId: LimitedAmmoId): number {
   if (ammoId === "chain_shot") return ship.chainShotCount;
   if (ammoId === "incendiary_shot") return ship.incendiaryShotCount;
@@ -223,6 +135,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   maxClients = SEA.maxPlayers;
   maxMessagesPerSecond = 20;
   private store: GameStore | null = null;
+  private mapDef: SeaMapDefinition = MAPS["1-1"];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private dirtyAccountIds = new Set<string>();
   private nextSpawn = 0;
@@ -238,17 +151,22 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   onCreate(options: SeaRoomOptions = {}) {
     this.store = options.store ?? null;
+    const mapId: MapId = isValidMapId(options.mapId) ? options.mapId : "1-1";
+    this.mapDef = MAPS[mapId];
+    this.state.mapId = this.mapDef.id;
+    this.state.pvpMode = this.mapDef.pvpMode;
     this.patchRate = SEA.patchMs;
 
-    for (const def of INITIAL_NPCS) this.spawnNpc(def.id, def.archetype, def.home, def.waypoints);
-    for (const def of INITIAL_MONSTERS) {
+    for (const def of this.mapDef.npcs) {
+      this.spawnNpc(def.id, def.archetype, def.home, def.waypoints);
+    }
+    for (const def of this.mapDef.monsters) {
       this.spawnMonster(def.id, def.archetype, def.home, def.waypoints);
     }
     while (this.countAmbientGlitters() < COMBAT.worldGlitterTarget) {
       this.spawnAmbientGlitter();
     }
 
-    // Separate out-of-tick persistence flush timer (never called inside 50ms simulation tick)
     if (this.store) {
       this.flushTimer = setInterval(() => this.flushDirtyAccounts(), 3000);
     }
@@ -349,13 +267,22 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         return;
       }
       if (
-        isPointInSafeHarbor(ship, MAP_1_1.islands) ||
-        isPointInSafeHarbor(target.entity, MAP_1_1.islands)
+        isPointInSafeHarbor(ship, this.mapDef.islands) ||
+        isPointInSafeHarbor(target.entity, this.mapDef.islands)
       ) {
         ship.combatMode = "none";
         client.send("commandError", {
           code: "SAFE_HARBOR",
-          message: "Weapons are locked inside Port Alder's safe harbor.",
+          message: `Weapons are locked inside ${this.mapDef.islands[0].name}'s safe harbor.`,
+        });
+        return;
+      }
+      if (target.kind === "ship" && this.mapDef.pvpMode !== "full") {
+        ship.combatMode = "none";
+        client.send("commandError", {
+          code: "PVP_PROTECTED",
+          message:
+            "PvP is disabled in this coastal sector. Sail to Sector 2/1 (Marrow Sound) for open PvP.",
         });
         return;
       }
@@ -382,11 +309,50 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         });
         return;
       }
-      if (spec.kind === "cannon") {
-        ship.ammoType = parsed.ammoType;
-      } else {
-        ship.harpoonType = parsed.ammoType;
+      if (spec.kind === "cannon") ship.ammoType = parsed.ammoType;
+      else ship.harpoonType = parsed.ammoType;
+    });
+
+    this.onMessage("boardTarget", (client, payload: unknown) => {
+      if (!validateBoardCommand(payload)) {
+        client.send("commandError", {
+          code: "INVALID_TARGET",
+          message: "Invalid boarding command.",
+        });
+        return;
       }
+      this.handleBoardCommand(client.sessionId);
+    });
+
+    this.onMessage("usePortal", (client, payload: unknown) => {
+      const parsed = validateUsePortal(payload);
+      if (!parsed) {
+        client.send("commandError", {
+          code: "INVALID_PORTAL",
+          message: "Invalid sea gate command.",
+        });
+        return;
+      }
+      const ship = this.state.ships.get(client.sessionId);
+      const rt = this.shipRuntime.get(client.sessionId);
+      if (!ship || !rt || rt.transferring) return;
+      const portal = this.mapDef.portals.find(p => p.id === parsed.portalId);
+      if (!portal) {
+        client.send("commandError", {
+          code: "INVALID_PORTAL",
+          message: "That sea gate is not in this sector.",
+        });
+        return;
+      }
+      const dist = Math.hypot(ship.x - portal.x, ship.y - portal.y);
+      if (dist > portal.radius + 45) {
+        client.send("commandError", {
+          code: "OUT_OF_RANGE",
+          message: "Sail closer to the sea gate before crossing.",
+        });
+        return;
+      }
+      this.triggerPortalTransfer(client, ship, rt, portal);
     });
 
     this.onMessage("setRepair", (client, payload: unknown) => {
@@ -435,13 +401,16 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   onAuth(_client: Client, options: unknown) {
     const input = options && typeof options === "object" ? (options as Record<string, unknown>) : {};
+    const arrival = arrivalPointForMap(this.mapDef.id, input.fromMapId);
+    const fromMapId = arrival && isValidMapId(input.fromMapId) ? input.fromMapId : null;
+
     if (typeof input.token === "string" && input.token.length > 0) {
       if (!this.store) throw new ServerError(500, "Account store unavailable.");
       const profile = this.store.getAccountByToken(input.token);
       if (!profile) {
         throw new ServerError(401, "Your Harbor session expired. Sign in again.");
       }
-      return { name: profile.captainName, accountId: profile.accountId };
+      return { name: profile.captainName, accountId: profile.accountId, fromMapId };
     }
     const name = captainName(input.name);
     if (!name) {
@@ -450,14 +419,18 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         "Use a captain name of 2–20 letters, numbers, spaces, periods, apostrophes or hyphens.",
       );
     }
-    return { name, accountId: null as string | null };
+    return { name, accountId: null as string | null, fromMapId };
   }
 
   onJoin(client: Client) {
     const ship = new Ship();
     const spawnIndex = this.nextSpawn++;
-    const accountId = (client.auth as { accountId: string | null }).accountId;
-    const profile = accountId && this.store ? this.store.getProfile(accountId) : null;
+    const auth = client.auth as {
+      name: string;
+      accountId: string | null;
+      fromMapId: MapId | null;
+    };
+    const profile = auth.accountId && this.store ? this.store.getProfile(auth.accountId) : null;
 
     if (profile) {
       const stats = computeShipStats(profile);
@@ -474,10 +447,13 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.chainShotCount = profile.ammo.chain_shot;
       ship.incendiaryShotCount = profile.ammo.incendiary_shot;
       ship.barbedHarpoonCount = profile.ammo.barbed_harpoon;
+      ship.marines = stats.marines;
 
       this.shipRuntime.set(client.sessionId, {
         accountId: profile.accountId,
+        joinedAtMs: this.simTimeMs,
         lastFireAt: -10_000,
+        lastBoardAt: -10_000,
         lastDamagedAt: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
@@ -485,12 +461,17 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         repairEmitAccum: 0,
         speed: stats.speed,
         cannonDamage: stats.cannonDamage,
+        cannonReloadMs: stats.cannonReloadMs,
+        repairPerSecond: stats.repairPerSecond,
+        goldMultiplier: stats.goldMultiplier,
+        xpMultiplier: stats.xpMultiplier,
         harpoonDamage: COMBAT.baseHarpoonDamage,
         respawnIndex: spawnIndex,
+        transferring: false,
         activeQuest: profile.activeQuest ? { ...profile.activeQuest } : null,
       });
     } else {
-      ship.name = client.auth.name;
+      ship.name = auth.name;
       ship.shipAssetId = "ship_cutter";
       ship.hp = COMBAT.baseMaxHp;
       ship.maxHp = COMBAT.baseMaxHp;
@@ -503,10 +484,13 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.chainShotCount = 0;
       ship.incendiaryShotCount = 0;
       ship.barbedHarpoonCount = 0;
+      ship.marines = 5;
 
       this.shipRuntime.set(client.sessionId, {
         accountId: null,
+        joinedAtMs: this.simTimeMs,
         lastFireAt: -10_000,
+        lastBoardAt: -10_000,
         lastDamagedAt: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
@@ -514,17 +498,28 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         repairEmitAccum: 0,
         speed: SEA.speed,
         cannonDamage: COMBAT.baseCannonDamage,
+        cannonReloadMs: COMBAT.cannonReloadMs,
+        repairPerSecond: COMBAT.repairPerSecond,
+        goldMultiplier: 1,
+        xpMultiplier: 1,
         harpoonDamage: COMBAT.baseHarpoonDamage,
         respawnIndex: spawnIndex,
+        transferring: false,
         activeQuest: null,
       });
     }
 
-    const spawn = resolveIslandCollision(
-      { x: 200 + (spawnIndex % SEA.maxPlayers) * 90, y: 500 },
-      SEA.radius,
-      MAP_1_1.islands,
-    );
+    const portalArrival = auth.fromMapId
+      ? arrivalPointForMap(this.mapDef.id, auth.fromMapId)
+      : null;
+
+    const rawSpawn =
+      portalArrival ??
+      (this.mapDef.id === "1-1"
+        ? { x: 200 + (spawnIndex % SEA.maxPlayers) * 90, y: 500 }
+        : safeHarborRespawnPoint(this.mapDef.islands[0], spawnIndex));
+
+    const spawn = resolveIslandCollision(rawSpawn, SEA.radius, this.mapDef.islands);
     ship.x = ship.destinationX = spawn.x;
     ship.y = ship.destinationY = spawn.y;
     this.state.ships.set(client.sessionId, ship);
@@ -555,11 +550,30 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     this.dirtyAccountIds.clear();
   }
 
+  private clampOpenSea(point: Point): Point {
+    const resolved = resolveIslandCollision(point, SEA.radius, this.mapDef.islands);
+    let x = resolved.x;
+    let y = resolved.y;
+    for (const island of this.mapDef.islands) {
+      const dx = x - island.x;
+      const dy = y - island.y;
+      const dist = Math.hypot(dx, dy);
+      const minSafe = island.safeZoneRadius + 24;
+      if (dist < minSafe) {
+        const ux = dist === 0 ? 1 : dx / dist;
+        const uy = dist === 0 ? 0 : dy / dist;
+        x = Math.max(SEA.radius, Math.min(SEA.width - SEA.radius, island.x + ux * minSafe));
+        y = Math.max(SEA.radius, Math.min(SEA.height - SEA.radius, island.y + uy * minSafe));
+      }
+    }
+    return { x, y };
+  }
+
   private markDirty(rt: ShipRuntime) {
     if (rt.accountId) this.dirtyAccountIds.add(rt.accountId);
   }
 
-  private persistShipNow(sessionId: string) {
+  private persistShipNow(sessionId: string, mapOverride?: MapId) {
     if (!this.store) return;
     const ship = this.state.ships.get(sessionId);
     const rt = this.shipRuntime.get(sessionId);
@@ -569,6 +583,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       xp: ship.xp,
       rank: ship.rank,
       kills: ship.kills,
+      currentMapId: mapOverride ?? this.mapDef.id,
       ammo: {
         chain_shot: ship.chainShotCount,
         incendiary_shot: ship.incendiaryShotCount,
@@ -587,6 +602,124 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       }
     }
     this.dirtyAccountIds.clear();
+  }
+
+  private triggerPortalTransfer(
+    client: Client,
+    ship: Ship,
+    rt: ShipRuntime,
+    portal: MapPortal,
+  ) {
+    if (rt.transferring) return;
+    rt.transferring = true;
+    ship.combatMode = "none";
+    ship.repairing = false;
+    ship.destinationX = ship.x;
+    ship.destinationY = ship.y;
+    this.persistShipNow(client.sessionId, portal.targetMapId);
+    const payload: PortalTransferEvent = {
+      targetMapId: portal.targetMapId,
+      fromMapId: this.mapDef.id,
+      mapName: MAPS[portal.targetMapId].name,
+    };
+    client.send("portalTransfer", payload);
+  }
+
+  private handleBoardCommand(sessionId: string) {
+    const ship = this.state.ships.get(sessionId);
+    const rt = this.shipRuntime.get(sessionId);
+    if (!ship || !rt) return;
+    if (!ship.targetId) {
+      this.sendClientError(sessionId, "INVALID_TARGET", "Lock a weakened enemy ship to board.");
+      return;
+    }
+    const target = this.resolveTarget(ship.targetId);
+    if (!target) {
+      ship.targetId = "";
+      ship.combatMode = "none";
+      this.sendClientError(sessionId, "INVALID_TARGET", "Locked target is no longer on the chart.");
+      return;
+    }
+    if (this.simTimeMs - rt.lastBoardAt < COMBAT.boardingCooldownMs) {
+      this.sendClientError(
+        sessionId,
+        "COMBAT_COOLDOWN",
+        "Your boarding marines are regrouping (6s cooldown).",
+      );
+      return;
+    }
+    const check = canBoardTarget(
+      ship,
+      target.entity,
+      target.kind,
+      target.entity.hp,
+      target.entity.maxHp,
+      ship.marines,
+      this.mapDef.islands,
+      this.mapDef.pvpMode === "full",
+    );
+    if (!check.ok) {
+      const messages: Record<typeof check.reason, string> = {
+        WRONG_TARGET: "Sea monsters cannot be boarded. Use harpoons instead.",
+        SAFE_HARBOR: `Boarding is forbidden inside ${this.mapDef.islands[0].name}'s safe harbor.`,
+        PVP_PROTECTED:
+          "PvP boarding is disabled in coastal sectors. Sail to Sector 2/1 (Marrow Sound).",
+        NEED_MARINES: `Hire at least ${COMBAT.boardingMinMarines} boarding marines at the Tavern.`,
+        TARGET_TOO_STRONG: "Weaken the enemy ship to 50% HP or lower before boarding.",
+        OUT_OF_RANGE: `Close to within ${COMBAT.boardingRange} units to throw grappling hooks.`,
+      };
+      this.sendClientError(sessionId, check.reason, messages[check.reason]);
+      return;
+    }
+
+    rt.lastBoardAt = this.simTimeMs;
+    ship.repairing = false;
+    const damage = 25 + ship.marines * 2;
+    const bonusGold = Math.round(20 * rt.goldMultiplier);
+
+    target.entity.hp = Math.max(0, target.entity.hp - damage);
+    const captured = target.entity.hp <= 0;
+    ship.gold += bonusGold;
+    this.markDirty(rt);
+
+    if (target.kind === "npc") {
+      if (!target.entity.targetSessionId) target.entity.targetSessionId = sessionId;
+      this.emitCombat({
+        type: "board",
+        fromX: ship.x,
+        fromY: ship.y,
+        toX: target.entity.x,
+        toY: target.entity.y,
+        damage,
+        bonusGold,
+        captured,
+        targetId: ship.targetId,
+      });
+      if (captured) {
+        this.handleNpcSunk(target.entityId, target.entity, sessionId, ship, rt, 1.4);
+      }
+    } else if (target.kind === "ship") {
+      const victimRt = this.shipRuntime.get(target.entityId);
+      target.entity.repairing = false;
+      if (victimRt) victimRt.lastDamagedAt = this.simTimeMs;
+      this.emitCombat({
+        type: "board",
+        fromX: ship.x,
+        fromY: ship.y,
+        toX: target.entity.x,
+        toY: target.entity.y,
+        damage,
+        bonusGold,
+        captured,
+        targetId: ship.targetId,
+      });
+      if (captured) {
+        ship.xp += Math.round(COMBAT.playerKillXp * rt.xpMultiplier);
+        ship.kills += 1;
+        this.markDirty(rt);
+        this.respawnPlayerShip(target.entityId, target.entity);
+      }
+    }
   }
 
   private emitCombat(event: CombatEvent) {
@@ -617,7 +750,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     }
   }
 
-  private spawnNpc(id: string, archetype: NpcArchetypeId, home: Point, waypoints: Point[]) {
+  private spawnNpc(id: string, archetype: NpcArchetypeId, home: Point, waypoints: readonly Point[]) {
     const spec = NPC_ARCHETYPES[archetype];
     const npc = new NpcShip();
     npc.id = id;
@@ -649,7 +782,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     id: string,
     archetype: MonsterArchetypeId,
     home: Point,
-    waypoints: Point[],
+    waypoints: readonly Point[],
   ) {
     const spec = MONSTER_ARCHETYPES[archetype];
     const monster = new SeaMonster();
@@ -676,7 +809,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   private spawnGlitter(kind: "drift" | "wreck", point: Point, gold: number) {
     const id = `g_${this.nextGlitterSeq++}`;
-    const safe = clampOpenSea(point);
+    const safe = this.clampOpenSea(point);
     const glitter = new Glitter();
     glitter.id = id;
     glitter.kind = kind;
@@ -696,8 +829,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   }
 
   private spawnAmbientGlitter() {
-    const base = AMBIENT_GLITTER_SPOTS[this.ambientCursor++ % AMBIENT_GLITTER_SPOTS.length];
-    const gold = 15 + ((this.nextGlitterSeq * 7) % 11);
+    const spots = this.mapDef.glitters;
+    const base = spots[this.ambientCursor++ % spots.length];
+    const [minG, maxG] = this.mapDef.glitterGoldRange;
+    const span = Math.max(1, maxG - minG + 1);
+    const gold = minG + ((this.nextGlitterSeq * 7) % span);
     this.spawnGlitter("drift", base, gold);
   }
 
@@ -707,23 +843,38 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   }
 
   private tickSimulation(dt: number) {
-    // 1. Move player ships, handle glitters & repair
+    // 1. Move player ships, handle glitters, portals & repair
     for (const [sessionId, ship] of this.state.ships) {
       const rt = this.shipRuntime.get(sessionId);
-      if (!rt) continue;
+      if (!rt || rt.transferring) continue;
 
       const prevX = ship.x;
       const prevY = ship.y;
       const speedMult = this.simTimeMs < rt.slowUntilMs ? rt.slowFactor : 1;
-      stepMovement(ship, dt, MAP_1_1.islands, rt.speed * speedMult);
+      stepMovement(ship, dt, this.mapDef.islands, rt.speed * speedMult);
       if (Math.hypot(ship.x - prevX, ship.y - prevY) > 0.01) {
         ship.repairing = false;
+      }
+
+      // Auto-cross portal if sailed inside core gate after arrival grace period
+      if (this.simTimeMs - rt.joinedAtMs >= 2500) {
+        for (const portal of this.mapDef.portals) {
+          if (Math.hypot(ship.x - portal.x, ship.y - portal.y) <= 44) {
+            const client = this.clients.find(c => c.sessionId === sessionId);
+            if (client) {
+              this.triggerPortalTransfer(client, ship, rt, portal);
+              break;
+            }
+          }
+        }
+        if (rt.transferring) continue;
       }
 
       // Collect nearby Drift / Wreck Glitters
       for (const [glitterId, glitter] of [...this.state.glitters.entries()]) {
         if (Math.hypot(ship.x - glitter.x, ship.y - glitter.y) <= COMBAT.glitterPickupRadius) {
-          ship.gold += glitter.gold;
+          const gained = Math.round(glitter.gold * rt.goldMultiplier);
+          ship.gold += gained;
           if (rt.activeQuest && rt.activeQuest.status === "active") {
             rt.activeQuest.glitters += 1;
           }
@@ -735,7 +886,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             type: "loot",
             x: glitter.x,
             y: glitter.y,
-            gold: glitter.gold,
+            gold: gained,
             xp: 0,
             sessionId,
             kind: gKind,
@@ -748,7 +899,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         if (this.simTimeMs - rt.lastDamagedAt < COMBAT.repairCombatLockMs || ship.hp >= ship.maxHp) {
           ship.repairing = false;
         } else {
-          rt.repairAccum += (COMBAT.repairPerSecond * dt) / 1000;
+          rt.repairAccum += (rt.repairPerSecond * dt) / 1000;
           const whole = Math.floor(rt.repairAccum);
           if (whole > 0) {
             rt.repairAccum -= whole;
@@ -844,14 +995,28 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       return;
     }
     const mode = ship.combatMode as "cannon" | "harpoon";
-    const check = canAttackTarget(ship, target.entity, target.kind, mode, MAP_1_1.islands);
+    const check = canAttackTarget(
+      ship,
+      target.entity,
+      target.kind,
+      mode,
+      this.mapDef.islands,
+      this.mapDef.pvpMode === "full",
+    );
     if (!check.ok) {
       if (check.reason === "SAFE_HARBOR") {
         ship.combatMode = "none";
         this.sendClientError(
           sessionId,
           "SAFE_HARBOR",
-          "Weapons are locked inside Port Alder's safe harbor.",
+          `Weapons are locked inside ${this.mapDef.islands[0].name}'s safe harbor.`,
+        );
+      } else if (check.reason === "PVP_PROTECTED") {
+        ship.combatMode = "none";
+        this.sendClientError(
+          sessionId,
+          "PVP_PROTECTED",
+          "PvP is disabled in this coastal sector.",
         );
       } else if (check.reason === "WRONG_WEAPON") {
         ship.combatMode = "none";
@@ -859,7 +1024,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       return;
     }
 
-    const reloadMs = mode === "harpoon" ? COMBAT.harpoonReloadMs : COMBAT.cannonReloadMs;
+    const reloadMs = mode === "harpoon" ? COMBAT.harpoonReloadMs : rt.cannonReloadMs;
     if (this.simTimeMs - rt.lastFireAt < reloadMs) return;
     rt.lastFireAt = this.simTimeMs;
 
@@ -935,7 +1100,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         targetId: ship.targetId,
       });
       if (sunk) {
-        ship.xp += COMBAT.playerKillXp;
+        ship.xp += Math.round(COMBAT.playerKillXp * rt.xpMultiplier);
         ship.kills += 1;
         this.markDirty(rt);
         this.respawnPlayerShip(target.entityId, victim);
@@ -949,11 +1114,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     killerSessionId: string,
     killer: Ship,
     killerRt: ShipRuntime,
+    goldBonusMultiplier = 1,
   ) {
     const rt = this.npcRuntime.get(npcId);
     const spec = NPC_ARCHETYPES[npc.archetype as NpcArchetypeId] ?? NPC_ARCHETYPES.reef_skiff;
-    killer.gold += spec.goldReward;
-    killer.xp += spec.xpReward;
+    const goldEarned = Math.round(spec.goldReward * killerRt.goldMultiplier * goldBonusMultiplier);
+    const xpEarned = Math.round(spec.xpReward * killerRt.xpMultiplier);
+    killer.gold += goldEarned;
+    killer.xp += xpEarned;
     killer.kills += 1;
     if (killerRt.activeQuest && killerRt.activeQuest.status === "active") {
       killerRt.activeQuest.npcKills += 1;
@@ -963,8 +1131,8 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       type: "loot",
       x: npc.x,
       y: npc.y,
-      gold: spec.goldReward,
-      xp: spec.xpReward,
+      gold: goldEarned,
+      xp: xpEarned,
       sessionId: killerSessionId,
       kind: "bounty",
     });
@@ -995,8 +1163,10 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     const spec =
       MONSTER_ARCHETYPES[monster.archetype as MonsterArchetypeId] ??
       MONSTER_ARCHETYPES.kelp_stalker;
-    killer.gold += spec.goldReward;
-    killer.xp += spec.xpReward;
+    const goldEarned = Math.round(spec.goldReward * killerRt.goldMultiplier);
+    const xpEarned = Math.round(spec.xpReward * killerRt.xpMultiplier);
+    killer.gold += goldEarned;
+    killer.xp += xpEarned;
     killer.kills += 1;
     if (killerRt.activeQuest && killerRt.activeQuest.status === "active") {
       killerRt.activeQuest.monsterKills += 1;
@@ -1006,8 +1176,8 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       type: "loot",
       x: monster.x,
       y: monster.y,
-      gold: spec.goldReward,
-      xp: spec.xpReward,
+      gold: goldEarned,
+      xp: xpEarned,
       sessionId: killerSessionId,
       kind: "bounty",
     });
@@ -1033,7 +1203,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   private respawnPlayerShip(sessionId: string, ship: Ship) {
     const rt = this.shipRuntime.get(sessionId);
-    const spawn = safeHarborRespawnPoint(MAP_1_1.islands[0], rt?.respawnIndex ?? 0);
+    const spawn = safeHarborRespawnPoint(this.mapDef.islands[0], rt?.respawnIndex ?? 0);
     ship.x = ship.destinationX = spawn.x;
     ship.y = ship.destinationY = spawn.y;
     ship.hp = ship.maxHp;
@@ -1065,7 +1235,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       let targetShip = npc.targetSessionId ? this.state.ships.get(npc.targetSessionId) : undefined;
       if (
         !targetShip ||
-        isPointInSafeHarbor(targetShip, MAP_1_1.islands) ||
+        isPointInSafeHarbor(targetShip, this.mapDef.islands) ||
         Math.hypot(targetShip.x - rt.home.x, targetShip.y - rt.home.y) > spec.leashRadius
       ) {
         npc.targetSessionId = "";
@@ -1075,7 +1245,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       if (!targetShip && spec.aggressive) {
         let bestDist = spec.aggroRadius;
         for (const [sid, ship] of this.state.ships) {
-          if (isPointInSafeHarbor(ship, MAP_1_1.islands)) continue;
+          if (isPointInSafeHarbor(ship, this.mapDef.islands)) continue;
           const d = Math.hypot(ship.x - npc.x, ship.y - npc.y);
           if (d <= bestDist && Math.hypot(ship.x - rt.home.x, ship.y - rt.home.y) <= spec.leashRadius) {
             bestDist = d;
@@ -1088,15 +1258,15 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       if (targetShip && npc.targetSessionId) {
         const dist = Math.hypot(targetShip.x - npc.x, targetShip.y - npc.y);
         if (dist > spec.range * 0.78) {
-          const safeGoal = clampOpenSea({ x: targetShip.x, y: targetShip.y });
+          const safeGoal = this.clampOpenSea({ x: targetShip.x, y: targetShip.y });
           npc.destinationX = safeGoal.x;
           npc.destinationY = safeGoal.y;
         } else {
           npc.destinationX = npc.x;
           npc.destinationY = npc.y;
         }
-        stepMovement(npc, dt, MAP_1_1.islands, spec.speed * speedMult);
-        const clamped = clampOpenSea(npc);
+        stepMovement(npc, dt, this.mapDef.islands, spec.speed * speedMult);
+        const clamped = this.clampOpenSea(npc);
         npc.x = clamped.x;
         npc.y = clamped.y;
 
@@ -1130,11 +1300,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             rt.waypointIndex = (rt.waypointIndex + 1) % rt.waypoints.length;
           }
         } else {
-          const safeGoal = clampOpenSea(goal);
+          const safeGoal = this.clampOpenSea(goal);
           npc.destinationX = safeGoal.x;
           npc.destinationY = safeGoal.y;
-          stepMovement(npc, dt, MAP_1_1.islands, spec.speed * 0.55 * speedMult);
-          const clamped = clampOpenSea(npc);
+          stepMovement(npc, dt, this.mapDef.islands, spec.speed * 0.55 * speedMult);
+          const clamped = this.clampOpenSea(npc);
           npc.x = clamped.x;
           npc.y = clamped.y;
         }
@@ -1153,7 +1323,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         : undefined;
       if (
         !targetShip ||
-        isPointInSafeHarbor(targetShip, MAP_1_1.islands) ||
+        isPointInSafeHarbor(targetShip, this.mapDef.islands) ||
         Math.hypot(targetShip.x - rt.home.x, targetShip.y - rt.home.y) > spec.leashRadius
       ) {
         monster.targetSessionId = "";
@@ -1163,15 +1333,15 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       if (targetShip && monster.targetSessionId) {
         const dist = Math.hypot(targetShip.x - monster.x, targetShip.y - monster.y);
         if (dist > spec.range * 0.72) {
-          const safeGoal = clampOpenSea({ x: targetShip.x, y: targetShip.y });
+          const safeGoal = this.clampOpenSea({ x: targetShip.x, y: targetShip.y });
           monster.destinationX = safeGoal.x;
           monster.destinationY = safeGoal.y;
         } else {
           monster.destinationX = monster.x;
           monster.destinationY = monster.y;
         }
-        stepMovement(monster, dt, MAP_1_1.islands, spec.speed);
-        const clamped = clampOpenSea(monster);
+        stepMovement(monster, dt, this.mapDef.islands, spec.speed);
+        const clamped = this.clampOpenSea(monster);
         monster.x = clamped.x;
         monster.y = clamped.y;
 
@@ -1205,11 +1375,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             rt.waypointIndex = (rt.waypointIndex + 1) % rt.waypoints.length;
           }
         } else {
-          const safeGoal = clampOpenSea(goal);
+          const safeGoal = this.clampOpenSea(goal);
           monster.destinationX = safeGoal.x;
           monster.destinationY = safeGoal.y;
-          stepMovement(monster, dt, MAP_1_1.islands, spec.speed * 0.5);
-          const clamped = clampOpenSea(monster);
+          stepMovement(monster, dt, this.mapDef.islands, spec.speed * 0.5);
+          const clamped = this.clampOpenSea(monster);
           monster.x = clamped.x;
           monster.y = clamped.y;
         }

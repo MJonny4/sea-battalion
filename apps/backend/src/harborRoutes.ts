@@ -153,6 +153,53 @@ export function createHarborRouter(store: GameStore) {
     }
   });
 
+  router.post("/harbor/tavern/hire-specialist", (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.hireSpecialist(auth.profile.accountId, body.specialistId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/tavern/hire-marines", (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const profile = store.hireMarines(auth.profile.accountId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/exchange/buy", (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.buyEquipment(auth.profile.accountId, body.itemId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/exchange/equip", (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.equipEquipment(auth.profile.accountId, body.itemId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
   router.post("/harbor/quests/accept", (request, response) => {
     const auth = requireAuth(request, response);
     if (!auth) return;

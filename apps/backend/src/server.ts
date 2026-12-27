@@ -37,7 +37,9 @@ export function createGameServer(options: GameServerOptions = {}) {
     },
   });
 
-  server.define("sea", SeaRoom, { store });
+  server.define("sea", SeaRoom, { store, mapId: "1-1" });
+  server.define("sea_1-2", SeaRoom, { store, mapId: "1-2" });
+  server.define("sea_2-1", SeaRoom, { store, mapId: "2-1" });
 
   const originalShutdown = server.gracefullyShutdown.bind(server);
   server.gracefullyShutdown = async (errOrExit?: boolean, err?: Error) => {

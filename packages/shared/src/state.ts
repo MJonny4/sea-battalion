@@ -20,6 +20,7 @@ export const Ship = schema({
   chainShotCount: t.number().default(0),
   incendiaryShotCount: t.number().default(0),
   barbedHarpoonCount: t.number().default(0),
+  marines: t.number().default(0),
   repairing: t.boolean().default(false),
   kills: t.number().default(0),
 }, "Ship");
@@ -67,6 +68,8 @@ export const Glitter = schema({
 export type Glitter = SchemaType<typeof Glitter>;
 
 export const SeaState = schema({
+  mapId: t.string().default("1-1"),
+  pvpMode: t.string().default("none"),
   ships: t.map(Ship),
   npcs: t.map(NpcShip),
   monsters: t.map(SeaMonster),

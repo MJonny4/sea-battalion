@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install dependencies (frozen, no lifecycle scripts)
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Audit dependencies
+        run: bun audit
+
+      - name: Typecheck
+        run: bun run check
+
+      - name: Run unit, SQLite and Colyseus integration tests
+        run: bun run test
+
+      - name: Build production bundles
+        run: bun run build

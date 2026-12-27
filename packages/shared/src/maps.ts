@@ -432,7 +432,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       {
         id: "frosthelm_anchorage",
         name: "Frosthelm Anchorage",
-        assetId: "town_haven",
+        assetId: "town_frosthelm",
         x: 280,
         y: 250,
         collisionRadius: 74,

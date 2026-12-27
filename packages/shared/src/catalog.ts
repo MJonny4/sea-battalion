@@ -54,7 +54,7 @@ export type EquipmentId =
 export interface ShipHullSpec {
   id: ShipHullId;
   name: string;
-  assetId: "ship_cutter" | "ship_corvette" | "ship_frigate";
+  assetId: "ship_cutter" | "ship_corvette" | "ship_frigate" | "ship_dreadnought";
   price: number;
   minRank: number;
   maxHp: number;
@@ -111,7 +111,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
   ship_dreadnought: {
     id: "ship_dreadnought",
     name: "Sovereign Dreadnought",
-    assetId: "ship_frigate",
+    assetId: "ship_dreadnought",
     price: 2200,
     minRank: 5,
     maxHp: 760,
@@ -569,7 +569,7 @@ export interface CaptainProfile {
 }
 
 export interface ComputedShipStats {
-  assetId: "ship_cutter" | "ship_corvette" | "ship_frigate";
+  assetId: "ship_cutter" | "ship_corvette" | "ship_frigate" | "ship_dreadnought";
   maxHp: number;
   speed: number;
   cannonDamage: number;

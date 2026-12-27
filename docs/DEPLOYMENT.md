@@ -133,6 +133,19 @@ All `.glb` models, fonts (`Cinzel`, `Public Sans`), Web Audio SFX, and split Vit
 
 ## 6. Asset & Bundle Budgets
 
-- **3D Models (`apps/game/public/models/`):** 6 uncompressed Blender-authored `.glb` assets totaling ~424 KB (`ship_cutter` 60 KB, `ship_corvette` 68 KB, `ship_frigate` 93 KB, `town_haven` 97 KB, `npc_raider` 66 KB, `monster_serpent` 48 KB).
+- **3D Models (`apps/game/public/models/`):** 11 uncompressed Blender-authored `.glb` assets totaling ~1.0 MB (`ship_cutter`, `ship_corvette`, `ship_frigate`, `ship_dreadnought`, `town_haven`, `town_frosthelm`, `npc_raider`, `boss_adelheid`, `monster_serpent`, `monster_octopod`, `monster_leviathan`).
 - **Frontend chunks:** Vite separates `three-vendor`, `colyseus-vendor`, `react-vendor`, and lazily loads `HarborPortal` so the Sea Chart loads cleanly with zero chunk warnings.
 - **Rate limits & caps:** Colyseus WebSocket payload capped at `1024` bytes, `maxMessagesPerSecond = 20`; Express JSON body capped at `8kb`; HTTP auth/write endpoints protected by sliding-window rate limiters (`429 RATE_LIMITED`).
+
+---
+
+## 7. Containerized Self-Hosting & Automated Backups
+
+An isolated multi-stage `Dockerfile`, `compose.yml` (`name: seebataillon`, volume `seebataillon_sqlite_data`), GitHub Actions CI workflow (`.github/workflows/ci.yml`), and zero-dependency WAL-safe backup helper (`scripts/backup-sqlite.sh`) are included:
+
+```sh
+docker compose up -d --build
+./scripts/backup-sqlite.sh /var/lib/seebataillon/seebataillon.sqlite /var/backups/seebataillon
+```
+
+`scripts/backup-sqlite.sh` uses Node 24's built-in `node:sqlite` (`VACUUM INTO`) and prunes snapshots older than `KEEP_DAYS` (default `14`).

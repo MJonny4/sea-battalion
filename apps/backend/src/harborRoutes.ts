@@ -244,6 +244,25 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     }
   });
 
+  router.get("/harbor/auction", (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    const lots = store.listAuctionLots(auth.profile.accountId);
+    const profile = store.getProfile(auth.profile.accountId);
+    response.json({ lots, profile });
+  });
+
+  router.post("/harbor/auction/bid", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const result = store.placeAuctionBid(auth.profile.accountId, request.body);
+      response.json(result);
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
   router.post("/harbor/quests/accept", writeLimiter, (request, response) => {
     const auth = requireAuth(request, response);
     if (!auth) return;

@@ -5,17 +5,27 @@ export type ModelAssetId =
   | "ship_cutter"
   | "ship_corvette"
   | "ship_frigate"
+  | "ship_dreadnought"
   | "town_haven"
+  | "town_frosthelm"
   | "npc_raider"
-  | "monster_serpent";
+  | "boss_adelheid"
+  | "monster_serpent"
+  | "monster_octopod"
+  | "monster_leviathan";
 
 const MODEL_PATHS: Record<ModelAssetId, string> = {
   ship_cutter: "/models/ship_cutter.glb",
   ship_corvette: "/models/ship_corvette.glb",
   ship_frigate: "/models/ship_frigate.glb",
+  ship_dreadnought: "/models/ship_dreadnought.glb",
   town_haven: "/models/town_haven.glb",
+  town_frosthelm: "/models/town_frosthelm.glb",
   npc_raider: "/models/npc_raider.glb",
+  boss_adelheid: "/models/boss_adelheid.glb",
   monster_serpent: "/models/monster_serpent.glb",
+  monster_octopod: "/models/monster_octopod.glb",
+  monster_leviathan: "/models/monster_leviathan.glb",
 };
 
 export interface ClonedAsset {

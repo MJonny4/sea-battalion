@@ -1,0 +1,19 @@
+name: seebataillon
+
+services:
+  seebataillon:
+    build: .
+    container_name: seebataillon
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:2569:2569"
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "2569"
+      SEEBATAILLON_DB_PATH: /data/seebataillon.sqlite
+    volumes:
+      - seebataillon_sqlite_data:/data
+
+volumes:
+  seebataillon_sqlite_data:

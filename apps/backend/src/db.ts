@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import {
   ACHIEVEMENT_CATALOG,
   AMMO_CATALOG,
+  AUCTION,
+  AUCTION_LOT_SPECS,
   CANNON_CATALOG,
   CREW_CATALOG,
   EQUIPMENT_CATALOG,
@@ -21,12 +23,14 @@ import {
   evaluateAchievements,
   isQuestComplete,
   isValidMapId,
+  validateAuctionBid,
   validateGuildCreate,
   validateGuildDonate,
   validatePassword,
   validatePrivateMessage,
   validateUsername,
   type AchievementId,
+  type AuctionLotView,
   type CannonId,
   type CaptainProfile,
   type ChatMessage,
@@ -229,9 +233,14 @@ function rankForXp(xp: number, currentRank: number): number {
 
 export class GameStore {
   private readonly db: DatabaseSync;
+  private readonly auctionRoundMs: number;
   private closed = false;
 
-  constructor(dbPath = process.env.SEEBATAILLON_DB_PATH ?? "data/seebataillon.sqlite") {
+  constructor(
+    dbPath = process.env.SEEBATAILLON_DB_PATH ?? "data/seebataillon.sqlite",
+    options: { auctionRoundMs?: number } = {},
+  ) {
+    this.auctionRoundMs = options.auctionRoundMs ?? AUCTION.roundDurationMs;
     if (dbPath !== ":memory:") {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
@@ -308,6 +317,22 @@ export class GameStore {
         owner_guild_name TEXT,
         captured_at INTEGER,
         FOREIGN KEY (owner_guild_id) REFERENCES guilds(id) ON DELETE SET NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auction_lots (
+        id TEXT PRIMARY KEY,
+        spec_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        reward_kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        starting_bid INTEGER NOT NULL,
+        current_bid INTEGER NOT NULL DEFAULT 0,
+        highest_bidder_id TEXT,
+        highest_bidder_name TEXT,
+        ends_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open'
       );
 
       CREATE TABLE IF NOT EXISTS logbook_entries (
@@ -1843,6 +1868,244 @@ export class GameStore {
       );
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private settleAndReplenishAuctions(now: number): void {
+    type LotRow = {
+      id: string;
+      spec_id: string;
+      title: string;
+      reward_kind: string;
+      item_id: string;
+      quantity: number;
+      current_bid: number;
+      highest_bidder_id: string | null;
+    };
+    const expired = this.db
+      .prepare(
+        "SELECT id, spec_id, title, reward_kind, item_id, quantity, current_bid, highest_bidder_id FROM auction_lots WHERE status = 'open' AND ends_at <= ?",
+      )
+      .all(now) as LotRow[];
+
+    for (const lot of expired) {
+      if (lot.highest_bidder_id) {
+        const winner = this.getProfile(lot.highest_bidder_id);
+        if (winner) {
+          if (lot.reward_kind === "cannon") {
+            const cId = lot.item_id as CannonId;
+            const nextCannons = {
+              ...winner.cannons,
+              [cId]: (winner.cannons[cId] ?? 0) + lot.quantity,
+            };
+            this.db
+              .prepare("UPDATE captains SET cannons_json = ? WHERE account_id = ?")
+              .run(JSON.stringify(nextCannons), winner.accountId);
+          } else if (lot.reward_kind === "equipment") {
+            const eqId = lot.item_id as EquipmentId;
+            if (winner.ownedEquipment.includes(eqId)) {
+              this.db
+                .prepare("UPDATE captains SET gold = gold + ? WHERE account_id = ?")
+                .run(lot.current_bid, winner.accountId);
+              this.insertLogbookRow(
+                winner.accountId,
+                "harbor",
+                `Auction duplicate refund: ${lot.title} (+${lot.current_bid}g).`,
+              );
+            } else {
+              const nextOwned = [...winner.ownedEquipment, eqId];
+              this.db
+                .prepare("UPDATE captains SET owned_equipment_json = ? WHERE account_id = ?")
+                .run(JSON.stringify(nextOwned), winner.accountId);
+            }
+          } else if (lot.reward_kind === "ammo") {
+            const ammoId = lot.item_id as LimitedAmmoId;
+            const nextAmmo = {
+              ...winner.ammo,
+              [ammoId]: (winner.ammo[ammoId] ?? 0) + lot.quantity,
+            };
+            this.db
+              .prepare("UPDATE captains SET ammo_json = ? WHERE account_id = ?")
+              .run(JSON.stringify(nextAmmo), winner.accountId);
+          } else if (lot.reward_kind === "key") {
+            const nextKeys = Math.min(SALVAGE_KEY.maxKeys, winner.salvageKeys + lot.quantity);
+            this.db
+              .prepare("UPDATE captains SET salvage_keys = ? WHERE account_id = ?")
+              .run(nextKeys, winner.accountId);
+          }
+          this.insertLogbookRow(
+            winner.accountId,
+            "harbor",
+            `Won Harbor Auction: ${lot.title} for ${lot.current_bid}g.`,
+          );
+        }
+      }
+      this.db.prepare("UPDATE auction_lots SET status = 'settled' WHERE id = ?").run(lot.id);
+    }
+
+    const openSpecs = new Set(
+      (
+        this.db.prepare("SELECT spec_id FROM auction_lots WHERE status = 'open'").all() as Array<{
+          spec_id: string;
+        }>
+      ).map(r => r.spec_id),
+    );
+    const endsAt = now + this.auctionRoundMs;
+    for (const spec of AUCTION_LOT_SPECS) {
+      if (openSpecs.has(spec.specId)) continue;
+      this.db
+        .prepare(
+          `INSERT INTO auction_lots (
+            id, spec_id, title, description, reward_kind, item_id, quantity,
+            starting_bid, current_bid, highest_bidder_id, highest_bidder_name, ends_at, status
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?, 'open')`,
+        )
+        .run(
+          randomUUID(),
+          spec.specId,
+          spec.title,
+          spec.description,
+          spec.rewardKind,
+          spec.itemId,
+          spec.quantity,
+          spec.startingBid,
+          endsAt,
+        );
+    }
+  }
+
+  private queryOpenAuctionViews(accountId: string): AuctionLotView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, spec_id, title, description, starting_bid, current_bid,
+                highest_bidder_id, highest_bidder_name, ends_at, status
+         FROM auction_lots
+         WHERE status = 'open'
+         ORDER BY starting_bid ASC, title ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      spec_id: string;
+      title: string;
+      description: string;
+      starting_bid: number;
+      current_bid: number;
+      highest_bidder_id: string | null;
+      highest_bidder_name: string | null;
+      ends_at: number;
+      status: "open" | "settled";
+    }>;
+    return rows.map(r => ({
+      id: r.id,
+      specId: r.spec_id,
+      title: r.title,
+      description: r.description,
+      startingBid: r.starting_bid,
+      currentBid: r.current_bid,
+      minNextBid: r.current_bid > 0 ? r.current_bid + AUCTION.minBidIncrement : r.starting_bid,
+      highestBidderName: r.highest_bidder_name,
+      isOwnBid: r.highest_bidder_id === accountId,
+      endsAt: r.ends_at,
+      status: r.status,
+    }));
+  }
+
+  listAuctionLots(accountId: string, now = Date.now()): AuctionLotView[] {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.settleAndReplenishAuctions(now);
+      const views = this.queryOpenAuctionViews(accountId);
+      this.db.exec("COMMIT");
+      return views;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  placeAuctionBid(
+    accountId: string,
+    rawPayload: unknown,
+    now = Date.now(),
+  ): { lots: AuctionLotView[]; profile: CaptainProfile } {
+    const parsed = validateAuctionBid(rawPayload);
+    if (!parsed) {
+      throw new StoreError(400, "INVALID_BID", "Enter a valid lot and whole-Gold bid amount.");
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.settleAndReplenishAuctions(now);
+      const lot = this.db
+        .prepare(
+          `SELECT id, title, starting_bid, current_bid, highest_bidder_id, ends_at, status
+           FROM auction_lots
+           WHERE id = ?`,
+        )
+        .get(parsed.lotId) as
+        | {
+            id: string;
+            title: string;
+            starting_bid: number;
+            current_bid: number;
+            highest_bidder_id: string | null;
+            ends_at: number;
+            status: string;
+          }
+        | undefined;
+      if (!lot || lot.status !== "open" || lot.ends_at <= now) {
+        throw new StoreError(404, "LOT_CLOSED", "That auction lot has already closed.");
+      }
+      if (lot.highest_bidder_id === accountId) {
+        throw new StoreError(409, "ALREADY_HIGHEST", "You already hold the highest bid.");
+      }
+      const minRequired =
+        lot.current_bid > 0 ? lot.current_bid + AUCTION.minBidIncrement : lot.starting_bid;
+      if (parsed.amount < minRequired) {
+        throw new StoreError(
+          400,
+          "BID_TOO_LOW",
+          `Bid at least ${minRequired}g for ${lot.title}.`,
+        );
+      }
+      const bidder = this.getProfile(accountId);
+      if (!bidder) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (bidder.gold < parsed.amount) {
+        throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold to bid ${parsed.amount}g.`);
+      }
+
+      this.db
+        .prepare("UPDATE captains SET gold = gold - ? WHERE account_id = ?")
+        .run(parsed.amount, accountId);
+
+      if (lot.highest_bidder_id && lot.current_bid > 0) {
+        this.db
+          .prepare("UPDATE captains SET gold = gold + ? WHERE account_id = ?")
+          .run(lot.current_bid, lot.highest_bidder_id);
+        this.insertLogbookRow(
+          lot.highest_bidder_id,
+          "harbor",
+          `Outbid on ${lot.title} — refunded ${lot.current_bid}g.`,
+        );
+      }
+
+      this.db
+        .prepare(
+          "UPDATE auction_lots SET current_bid = ?, highest_bidder_id = ?, highest_bidder_name = ? WHERE id = ?",
+        )
+        .run(parsed.amount, accountId, bidder.captainName, lot.id);
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Placed auction bid of ${parsed.amount}g on ${lot.title}.`,
+      );
+      this.db.exec("COMMIT");
+      return {
+        lots: this.queryOpenAuctionViews(accountId),
+        profile: this.getProfile(accountId)!,
+      };
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;

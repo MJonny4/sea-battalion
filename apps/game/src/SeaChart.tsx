@@ -73,6 +73,7 @@ interface MonsterView {
   labelMaterial: THREE.SpriteMaterial;
   modelMaterials: THREE.Material[];
   usingGlb: boolean;
+  assetId: ModelAssetId;
   name: string;
   phase: number;
   yaw: number;
@@ -729,7 +730,10 @@ export function SeaChart({
     let mapGeometries: THREE.BufferGeometry[] = [];
     let mapMaterials: THREE.Material[] = [];
     let mapTextures: THREE.Texture[] = [];
-    const islandGroups = new Map<string, { root: THREE.Group; fallback: THREE.Mesh; loaded: boolean }>();
+    const islandGroups = new Map<
+      string,
+      { root: THREE.Group; fallback: THREE.Mesh; assetId: ModelAssetId; loaded: boolean }
+    >();
     const portalRings: THREE.Mesh[] = [];
     let territoryRingMat: THREE.MeshBasicMaterial | null = null;
     let territoryLanternMat: THREE.MeshStandardMaterial | null = null;
@@ -767,7 +771,6 @@ export function SeaChart({
       currentMapId = mapId;
       const mapDef = MAPS[mapId];
       oceanMat.color.setHex(mapDef.waterTintHex);
-      const cachedTown = registry.getCached("town_haven");
 
       for (const island of mapDef.islands) {
         const root = new THREE.Group();
@@ -811,6 +814,9 @@ export function SeaChart({
 
         const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
         fallback.position.y = 10;
+        const islandAssetId: ModelAssetId =
+          island.assetId === "town_frosthelm" ? "town_frosthelm" : "town_haven";
+        const cachedTown = registry.getCached(islandAssetId);
         let loaded = false;
         if (cachedTown) {
           root.add(cachedTown.clone(true));
@@ -832,7 +838,7 @@ export function SeaChart({
         mapMaterials.push(labelMat);
 
         mapGroup.add(root);
-        islandGroups.set(island.id, { root, fallback, loaded });
+        islandGroups.set(island.id, { root, fallback, assetId: islandAssetId, loaded });
       }
 
       for (const portal of mapDef.portals) {
@@ -1033,13 +1039,21 @@ export function SeaChart({
     let active = true;
 
     function toShipAssetId(raw: string): ModelAssetId {
-      if (raw === "ship_corvette" || raw === "ship_frigate") return raw;
+      if (raw === "ship_corvette" || raw === "ship_frigate" || raw === "ship_dreadnought") {
+        return raw;
+      }
       return "ship_cutter";
     }
 
     function toNpcAssetId(raw: string): ModelAssetId {
+      if (raw === "boss_adelheid") return "boss_adelheid";
       if (raw === "ship_frigate") return "ship_frigate";
       return "npc_raider";
+    }
+
+    function toMonsterAssetId(raw: string): ModelAssetId {
+      if (raw === "monster_octopod" || raw === "monster_leviathan") return raw;
+      return "monster_serpent";
     }
 
     function formatShipLabel(name: string, guildTag: string, own: boolean): string {
@@ -1215,6 +1229,7 @@ export function SeaChart({
 
     function createMonsterView(
       name: string,
+      assetId: ModelAssetId,
       x: number,
       z: number,
       hp: number,
@@ -1249,13 +1264,14 @@ export function SeaChart({
         labelMaterial,
         modelMaterials: [],
         usingGlb: false,
+        assetId,
         name,
         phase: entityCounter++ * 2.1,
         yaw: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
       };
-      const cached = registry.getCached("monster_serpent");
+      const cached = registry.getCached(assetId);
       if (cached) attachMonsterModel(view, cached);
       return view;
     }
@@ -1275,16 +1291,23 @@ export function SeaChart({
     }
 
     // Load Blender-authored .glb models asynchronously
-    void registry.load("town_haven").then(proto => {
-      if (!active || !proto) return;
-      for (const entry of islandGroups.values()) {
-        if (entry.loaded) continue;
-        entry.root.remove(entry.fallback);
-        entry.root.add(proto.clone(true));
-        entry.loaded = true;
-      }
-    });
-    for (const shipAsset of ["ship_cutter", "ship_corvette", "ship_frigate"] as const) {
+    for (const townAsset of ["town_haven", "town_frosthelm"] as const) {
+      void registry.load(townAsset).then(proto => {
+        if (!active || !proto) return;
+        for (const entry of islandGroups.values()) {
+          if (entry.loaded || entry.assetId !== townAsset) continue;
+          entry.root.remove(entry.fallback);
+          entry.root.add(proto.clone(true));
+          entry.loaded = true;
+        }
+      });
+    }
+    for (const shipAsset of [
+      "ship_cutter",
+      "ship_corvette",
+      "ship_frigate",
+      "ship_dreadnought",
+    ] as const) {
       void registry.load(shipAsset).then(proto => {
         if (!active || !proto) return;
         for (const view of shipViews.values()) {
@@ -1299,18 +1322,26 @@ export function SeaChart({
         }
       });
     }
-    void registry.load("npc_raider").then(proto => {
-      if (!active || !proto) return;
-      for (const view of npcViews.values()) {
-        if (view.assetId === "npc_raider" && !view.usingGlb) attachNpcModel(view, proto);
-      }
-    });
-    void registry.load("monster_serpent").then(proto => {
-      if (!active || !proto) return;
-      for (const view of monsterViews.values()) {
-        if (!view.usingGlb) attachMonsterModel(view, proto);
-      }
-    });
+    for (const npcAsset of ["npc_raider", "boss_adelheid"] as const) {
+      void registry.load(npcAsset).then(proto => {
+        if (!active || !proto) return;
+        for (const view of npcViews.values()) {
+          if (view.assetId === npcAsset && !view.usingGlb) attachNpcModel(view, proto);
+        }
+      });
+    }
+    for (const monsterAsset of [
+      "monster_serpent",
+      "monster_octopod",
+      "monster_leviathan",
+    ] as const) {
+      void registry.load(monsterAsset).then(proto => {
+        if (!active || !proto) return;
+        for (const view of monsterViews.values()) {
+          if (view.assetId === monsterAsset && !view.usingGlb) attachMonsterModel(view, proto);
+        }
+      });
+    }
 
     const sinTheta = camHeight / Math.hypot(camHeight, camOffsetZ);
     function layout() {
@@ -1696,7 +1727,14 @@ export function SeaChart({
         for (const [id, monster] of monsters) {
           let view = monsterViews.get(id);
           if (!view) {
-            view = createMonsterView(monster.name, monster.x, monster.y, monster.hp, monster.maxHp);
+            view = createMonsterView(
+              monster.name,
+              toMonsterAssetId(monster.assetId),
+              monster.x,
+              monster.y,
+              monster.hp,
+              monster.maxHp,
+            );
             monsterViews.set(id, view);
           }
 
@@ -1728,7 +1766,8 @@ export function SeaChart({
             view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 5);
           }
           view.body.rotation.y = view.yaw + Math.sin(elapsed * 2.4 + view.phase) * 0.1;
-          const mScale = monster.maxHp >= 320 ? 1.55 : monster.maxHp >= 220 ? 1.32 : 1.0;
+          const mScale =
+            view.assetId === "monster_serpent" && monster.maxHp >= 170 ? 1.25 : 1.0;
           view.body.scale.setScalar(mScale);
           view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.4 - 0.5;
           view.body.rotation.x = Math.sin(elapsed * 2.2 + view.phase) * 0.06;

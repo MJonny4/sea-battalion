@@ -186,12 +186,41 @@ export {
   type AttackBlockReason,
   type CombatEvent,
 } from "./combat.js";
+export {
+  SHIP_HULLS,
+  CANNON_CATALOG,
+  AMMO_CATALOG,
+  RANKS,
+  QUEST_CATALOG,
+  rankTitle,
+  computeShipStats,
+  isQuestComplete,
+  validateUsername,
+  validatePassword,
+  validateAmmoSelection,
+  type ShipHullId,
+  type CannonId,
+  type AmmoTypeId,
+  type LimitedAmmoId,
+  type QuestId,
+  type ShipHullSpec,
+  type CannonSpec,
+  type AmmoSpec,
+  type RankSpec,
+  type QuestRequirement,
+  type QuestSpec,
+  type QuestProgress,
+  type CaptainProfile,
+  type ComputedShipStats,
+} from "./catalog.js";
 export interface CommandError {
   code:
     | "INVALID_DESTINATION"
     | "INVALID_TARGET"
     | "INVALID_COMBAT_MODE"
     | "INVALID_REPAIR"
+    | "INVALID_AMMO"
+    | "NO_AMMO"
     | "SAFE_HARBOR"
     | "WRONG_WEAPON"
     | "COMBAT_COOLDOWN"

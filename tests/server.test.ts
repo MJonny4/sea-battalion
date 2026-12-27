@@ -4,7 +4,7 @@ import { Client, type Room } from "@colyseus/sdk";
 import { MAP_1_1, SEA, formatTargetId, type SeaState } from "@seebataillon/shared";
 import { createGameServer } from "../apps/backend/src/server.ts";
 
-const server = createGameServer();
+const server = createGameServer({ dbPath: ":memory:" });
 let endpoint: string;
 const rooms: Room<unknown, SeaState>[] = [];
 

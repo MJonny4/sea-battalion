@@ -546,6 +546,208 @@ dd {
   font-size: 12px;
 }
 
+.top-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.top-nav button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid rgba(216, 180, 111, 0.55);
+  background: transparent;
+  color: #f2e8d2;
+  font-size: 13px;
+}
+
+.top-nav button:hover:enabled {
+  background: rgba(216, 180, 111, 0.18);
+}
+
+.top-nav .nav-active {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+.btn-secondary {
+  background: #dfd2b6;
+  color: var(--ink);
+}
+
+.btn-secondary:hover:enabled {
+  background: #e9dec6;
+}
+
+.signed-banner {
+  display: grid;
+  gap: 2px;
+  padding: 8px 14px;
+  border: 1px solid var(--brass);
+  background: var(--paper);
+}
+
+.signed-banner span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ammo-switcher {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(71, 113, 118, 0.65);
+}
+
+.ammo-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #c7d8d2;
+}
+
+.ammo-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 12px;
+  background: #23494f;
+  color: #eaf3ef;
+  border: 1px solid #60898d;
+}
+
+.ammo-btn:hover:enabled {
+  background: #2c5b62;
+}
+
+.ammo-btn:disabled {
+  background: #173237;
+  color: #779497;
+  border-color: #3a575b;
+}
+
+.ammo-active {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: #f4d898;
+}
+
+.ammo-active-harpoon {
+  background: #2f966e;
+  color: #f2fff9;
+  border-color: #a4f0d1;
+}
+
+.harbor-panel {
+  border: 1px solid var(--brass);
+  background: var(--paper);
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+
+.harbor-auth {
+  max-width: 540px;
+  margin: 12px auto;
+}
+
+.harbor-hero p {
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+.harbor-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 20px;
+  border-bottom: 1px solid #c1ac87;
+  padding-bottom: 16px;
+}
+
+.harbor-header h2 {
+  margin: 0 0 4px;
+}
+
+.harbor-header p {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.harbor-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.harbor-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.harbor-tabs button {
+  background: #e1d5bc;
+  color: var(--ink);
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.harbor-tabs .tab-active {
+  background: #403024;
+  color: #f3d48e;
+  border-color: #403024;
+}
+
+.harbor-form {
+  display: grid;
+  gap: 14px;
+}
+
+.harbor-notice {
+  padding: 10px 14px;
+  border: 1px solid #4e8c45;
+  background: #e2eedc;
+  color: #264720;
+  font-size: 13px;
+}
+
+.harbor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.harbor-card {
+  border: 1px solid var(--brass);
+  background: #f8f1e2;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.harbor-card h3 {
+  font-family: Cinzel, Georgia, serif;
+  font-size: 17px;
+  margin: 0;
+}
+
+.harbor-card p {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.harbor-card dl {
+  margin: 0;
+}
+
+.harbor-card button {
+  margin-top: auto;
+}
+
 footer {
   max-width: 1440px;
   margin: 0 auto;

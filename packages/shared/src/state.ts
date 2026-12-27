@@ -17,6 +17,9 @@ export const Ship = schema({
   combatMode: t.string().default("none"),
   ammoType: t.string().default("round_shot"),
   harpoonType: t.string().default("bronze_harpoon"),
+  chainShotCount: t.number().default(0),
+  incendiaryShotCount: t.number().default(0),
+  barbedHarpoonCount: t.number().default(0),
   repairing: t.boolean().default(false),
   kills: t.number().default(0),
 }, "Ship");

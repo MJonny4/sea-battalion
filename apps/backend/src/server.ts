@@ -2,9 +2,17 @@ import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
 import express from "express";
 import { fileURLToPath } from "node:url";
+import { GameStore } from "./db.ts";
+import { createHarborRouter } from "./harborRoutes.ts";
 import { SeaRoom } from "./SeaRoom.ts";
 
-export function createGameServer() {
+export interface GameServerOptions {
+  dbPath?: string;
+}
+
+export function createGameServer(options: GameServerOptions = {}) {
+  const store = new GameStore(options.dbPath);
+
   const server = new Server({
     transport: new WebSocketTransport({ maxPayload: 1024 }),
     greet: false,
@@ -24,9 +32,21 @@ export function createGameServer() {
       app.get("/healthz", (_request, response) =>
         response.set("Cache-Control", "no-store").json({ status: "ok" }),
       );
+      app.use("/api", createHarborRouter(store));
       app.use(express.static(fileURLToPath(new URL("../../game/dist/", import.meta.url))));
     },
   });
-  server.define("sea", SeaRoom);
+
+  server.define("sea", SeaRoom, { store });
+
+  const originalShutdown = server.gracefullyShutdown.bind(server);
+  server.gracefullyShutdown = async (errOrExit?: boolean, err?: Error) => {
+    try {
+      return await originalShutdown(errOrExit, err);
+    } finally {
+      store.close();
+    }
+  };
+
   return server;
 }

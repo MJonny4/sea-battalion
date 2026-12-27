@@ -11,7 +11,7 @@ import {
   type CombatMode,
   type Point,
 } from "@seebataillon/shared";
-import { ModelRegistry } from "./assets/modelLoader";
+import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
 import type { GameRoom } from "./App";
 
 const MIN_ZOOM = 1.0;
@@ -32,6 +32,7 @@ interface ShipView {
   labelMaterial: THREE.SpriteMaterial;
   modelMaterials: THREE.Material[];
   usingGlb: boolean;
+  assetId: ModelAssetId;
   own: boolean;
   phase: number;
   yaw: number;
@@ -664,7 +665,7 @@ export function SeaChart({
       s.color = color;
     }
 
-    function spawnPopup(x: number, z: number, text: string, color: string, startY = 58) {
+    function spawnPopup(x: number, z: number, text: string, color: string, startY = 74) {
       if (popups.length >= 24) {
         const oldest = popups.shift()!;
         scene.remove(oldest.sprite);
@@ -841,7 +842,12 @@ export function SeaChart({
     let entityCounter = 0;
     let active = true;
 
-    function attachShipModel(view: ShipView, prototype: THREE.Group) {
+    function toShipAssetId(raw: string): ModelAssetId {
+      if (raw === "ship_corvette" || raw === "ship_frigate") return raw;
+      return "ship_cutter";
+    }
+
+    function attachShipModel(view: ShipView, prototype: THREE.Group, assetId: ModelAssetId) {
       const { group, ownedMaterials } = registry.cloneShipAsset(prototype, view.own);
       view.root.remove(view.hull);
       for (const mat of view.modelMaterials) mat.dispose();
@@ -849,6 +855,7 @@ export function SeaChart({
       view.hull.rotation.y = view.yaw;
       view.modelMaterials = ownedMaterials;
       view.usingGlb = true;
+      view.assetId = assetId;
       view.root.add(view.hull);
     }
 
@@ -881,6 +888,7 @@ export function SeaChart({
       z: number,
       hp: number,
       maxHp: number,
+      assetId: ModelAssetId,
     ): ShipView {
       const root = new THREE.Group();
       root.position.set(x, 0, z);
@@ -923,6 +931,7 @@ export function SeaChart({
         labelMaterial,
         modelMaterials: [],
         usingGlb: false,
+        assetId,
         own,
         phase: entityCounter++ * 1.7,
         yaw: Math.PI / 2,
@@ -931,8 +940,8 @@ export function SeaChart({
         lastMaxHp: Math.round(maxHp),
         name,
       };
-      const cachedShip = registry.getCached("ship_cutter");
-      if (cachedShip) attachShipModel(view, cachedShip);
+      const cachedShip = registry.getCached(assetId);
+      if (cachedShip) attachShipModel(view, cachedShip, assetId);
       return view;
     }
 
@@ -1067,12 +1076,16 @@ export function SeaChart({
         root.add(proto.clone(true));
       }
     });
-    void registry.load("ship_cutter").then(proto => {
-      if (!active || !proto) return;
-      for (const view of shipViews.values()) {
-        if (!view.usingGlb) attachShipModel(view, proto);
-      }
-    });
+    for (const shipAsset of ["ship_cutter", "ship_corvette", "ship_frigate"] as const) {
+      void registry.load(shipAsset).then(proto => {
+        if (!active || !proto) return;
+        for (const view of shipViews.values()) {
+          if (view.assetId === shipAsset && !view.usingGlb) {
+            attachShipModel(view, proto, shipAsset);
+          }
+        }
+      });
+    }
     void registry.load("npc_raider").then(proto => {
       if (!active || !proto) return;
       for (const view of npcViews.values()) {
@@ -1262,10 +1275,23 @@ export function SeaChart({
       if (ships && gameRoom) {
         for (const [id, ship] of ships) {
           const own = id === gameRoom.sessionId;
+          const desiredAsset = toShipAssetId(ship.shipAssetId);
           let view = shipViews.get(id);
           if (!view) {
-            view = createShipView(ship.name, own, ship.x, ship.y, ship.hp, ship.maxHp);
+            view = createShipView(
+              ship.name,
+              own,
+              ship.x,
+              ship.y,
+              ship.hp,
+              ship.maxHp,
+              desiredAsset,
+            );
             shipViews.set(id, view);
+          } else if (view.assetId !== desiredAsset || !view.usingGlb) {
+            view.assetId = desiredAsset;
+            const proto = registry.getCached(desiredAsset);
+            if (proto) attachShipModel(view, proto, desiredAsset);
           }
 
           if (Math.round(ship.hp) !== view.lastHp || Math.round(ship.maxHp) !== view.lastMaxHp) {

@@ -1,10 +1,18 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-export type ModelAssetId = "ship_cutter" | "town_haven" | "npc_raider" | "monster_serpent";
+export type ModelAssetId =
+  | "ship_cutter"
+  | "ship_corvette"
+  | "ship_frigate"
+  | "town_haven"
+  | "npc_raider"
+  | "monster_serpent";
 
 const MODEL_PATHS: Record<ModelAssetId, string> = {
   ship_cutter: "/models/ship_cutter.glb",
+  ship_corvette: "/models/ship_corvette.glb",
+  ship_frigate: "/models/ship_frigate.glb",
   town_haven: "/models/town_haven.glb",
   npc_raider: "/models/npc_raider.glb",
   monster_serpent: "/models/monster_serpent.glb",

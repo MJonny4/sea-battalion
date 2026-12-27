@@ -1,0 +1,19 @@
+{
+  "generator": "Built-in image_gen",
+  "date": "2026-11-03",
+  "artwork": "Original Seabatallion prototype assets, generated from text. No reference screenshot is shipped.",
+  "assets": [
+    {
+      "file": "apps/harbor/public/harbor/harbor.png",
+      "prompt": "Use case: historical-scene. Create an original finished game illustration for Seabatallion, a fictional age-of-sail pirate naval game. Landscape widescreen 3:2 illustration, no text or UI. A small authentic single-masted cutter with one large canvas sail and a jib, cream weathered sails furled loosely, dark walnut hull, tied to a foreground stone and timber quay in a bustling old privateer harbor. View from slightly above the quay at a three-quarter angle; the cutter is the recognizable focal subject center-left, large enough to see rigging. Warm late-afternoon gold light through hazy salt air, muted jade and deep teal water, aged terracotta roofs and an old lighthouse in the distance, ropes, barrels and mooring posts in the foreground, distant tall-masted ships. Rich painterly realism in the tradition of hand-painted early browser MMORPG artwork, restrained atmospheric detail, subtle brushwork, believable materials, inviting worn pirate world. Beautiful light and depth, NOT pitch dark, not a photograph, not cartoon, not a modern glossy 3D game screenshot. No skull logos, no copied Seafight imagery, no lettering, no frames, no interface, no watermark. Composition must crop well to a panoramic 2:1 hero area."
+    },
+    {
+      "file": "apps/harbor/public/harbor/cannon.png",
+      "prompt": "Use case: illustration-story. Original equipment illustration for Seabatallion, a fictional age-of-sail privateer game. Landscape 3:2 image: a single weathered iron naval cannon on a worn four-wheel oak carriage, its barrel pointing diagonally to upper right, displayed on a timber ship deck beside a coil of hemp rope and three round cannonballs. Warm daylight enters from the left, softly lit sea visible beyond a low gunwale, very shallow muted backdrop. Rich painterly realism like exquisite hand-painted old browser pirate MMORPG equipment art, warm walnut, tarnished brass fittings, charcoal iron, pale salt-worn wood. Crisp convincing cannon silhouette, valuable tangible equipment, no person, no skull decoration. Subtle brushwork and patina, not pitch dark, not photorealistic, not flat vector, not cartoon. No writing, no numerals, no interface, no borders, no watermark. The cannon is centered with breathing room on all sides and should work at large panel size and as a small inventory thumbnail."
+    },
+    {
+      "file": "apps/harbor/public/harbor/walnut.png",
+      "prompt": "Use case: productivity-visual. Produce a high-resolution original seamless material texture for the timber framing of an old pirate game website. A flat orthographic close-up of aged warm medium-dark walnut boards running horizontally, restrained tight natural grain and subtle salt wear, small naturally dark seams between boards, evenly and softly lit. Fine authentic wood texture and warm brown color, not near-black, not orange plastic. No perspective, no lighting gradients, no surrounding objects, no screws or hardware, no text, no shadows from outside the material, no vignette, no symbols, no frame. The entire image must be uniform reusable timber material, detailed but visually quiet enough to carry cream interface text. Landscape image."
+    }
+  ]
+}

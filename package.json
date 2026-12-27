@@ -1,0 +1,32 @@
+{
+  "name": "seebataillon",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:shared": "bun run --cwd packages/shared build",
+    "dev": "bun scripts/dev.ts",
+    "dev:server": "bun run build:shared && bun run --cwd apps/backend dev",
+    "dev:client": "bun run build:shared && bun run --cwd apps/game dev",
+    "check": "bun run build:shared && bun run --cwd apps/backend check && bun run --cwd apps/game check && tsc --noEmit",
+    "test": "bun run build:shared && node --test tests/*.test.ts",
+    "build": "bun run check && bun run --cwd apps/game build && bun run --cwd apps/backend build",
+    "start": "bun run --cwd apps/backend start",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@seebataillon/shared": "workspace:*",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2",
+    "@colyseus/sdk": "0.18.10",
+    "@playwright/test": "1.65.1"
+  },
+  "trustedDependencies": []
+}

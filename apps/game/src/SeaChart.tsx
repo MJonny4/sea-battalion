@@ -1,0 +1,2067 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import * as THREE from "three";
+import {
+  COMBAT,
+  MAPS,
+  SEA,
+  destination,
+  formatTargetId,
+  isValidMapId,
+  parseTargetId,
+  type CombatEvent,
+  type CombatMode,
+  type MapId,
+  type Point,
+} from "@seebataillon/shared";
+import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
+import { seaAudio } from "./audio";
+import type { GameRoom } from "./App";
+
+const MIN_ZOOM = 1.0;
+const MAX_ZOOM = 3.2;
+const ZOOM_STEP = 0.4;
+const WAKE_POOL_SIZE = 160;
+const WAKE_LIFETIME = 1.4;
+const GLITTER_POOL_SIZE = 48;
+const PROJ_POOL_SIZE = 32;
+const SPLASH_POOL_SIZE = 32;
+
+interface ShipView {
+  root: THREE.Group;
+  hull: THREE.Group;
+  ownRing: THREE.Mesh | null;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  modelMaterials: THREE.Material[];
+  usingGlb: boolean;
+  assetId: ModelAssetId;
+  own: boolean;
+  phase: number;
+  yaw: number;
+  wakeTimer: number;
+  lastHp: number;
+  lastMaxHp: number;
+  name: string;
+  guildTag: string;
+}
+
+interface NpcView {
+  root: THREE.Group;
+  hull: THREE.Group;
+  hostileRing: THREE.Mesh | null;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  modelMaterials: THREE.Material[];
+  usingGlb: boolean;
+  assetId: ModelAssetId;
+  tier: number;
+  name: string;
+  phase: number;
+  yaw: number;
+  wakeTimer: number;
+  lastHp: number;
+  lastMaxHp: number;
+}
+
+interface MonsterView {
+  root: THREE.Group;
+  body: THREE.Group;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  modelMaterials: THREE.Material[];
+  usingGlb: boolean;
+  name: string;
+  phase: number;
+  yaw: number;
+  lastHp: number;
+  lastMaxHp: number;
+}
+
+interface WakePuff {
+  active: boolean;
+  x: number;
+  z: number;
+  age: number;
+}
+
+interface ProjectileState {
+  active: boolean;
+  kind: "cannon" | "harpoon";
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  age: number;
+  duration: number;
+}
+
+interface SplashState {
+  active: boolean;
+  x: number;
+  z: number;
+  age: number;
+  duration: number;
+  color: "hit" | "loot";
+}
+
+interface FloatingPopup {
+  sprite: THREE.Sprite;
+  texture: THREE.CanvasTexture;
+  material: THREE.SpriteMaterial;
+  age: number;
+  duration: number;
+  startY: number;
+}
+
+function createWaterTextures(): {
+  colorMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+
+  const colorCanvas = document.createElement("canvas");
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cctx = colorCanvas.getContext("2d")!;
+  cctx.fillStyle = "#164852";
+  cctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x += 2) {
+      const nx = (x / size) * Math.PI * 2;
+      const swell =
+        Math.sin(ny * 2 + Math.sin(nx) * 0.8) * 0.4 +
+        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.6) * 0.25 +
+        Math.sin(ny * 3 - Math.cos(nx * 2) * 0.5) * 0.2 +
+        Math.cos(nx * 4 + ny * 3) * 0.15;
+      const r = Math.round(18 + swell * 6);
+      const g = Math.round(68 + swell * 11);
+      const b = Math.round(80 + swell * 13);
+      cctx.fillStyle = `rgb(${r},${g},${b})`;
+      cctx.fillRect(x, y, 2, 1);
+    }
+  }
+
+  cctx.strokeStyle = "rgba(182, 224, 226, 0.12)";
+  cctx.lineWidth = 1.4;
+  for (let i = 0; i < 16; i++) {
+    const cx = (i * 59) % size;
+    const cy = (i * 97) % size;
+    const w = 16 + (i % 4) * 8;
+    for (const ox of [-size, 0, size]) {
+      cctx.beginPath();
+      cctx.moveTo(cx + ox, cy);
+      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3, cx + ox + w, cy);
+      cctx.stroke();
+    }
+  }
+
+  const colorMap = new THREE.CanvasTexture(colorCanvas);
+  colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.wrapS = THREE.RepeatWrapping;
+  colorMap.wrapT = THREE.RepeatWrapping;
+  colorMap.repeat.set(6, 4);
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bctx = bumpCanvas.getContext("2d")!;
+  const img = bctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * Math.PI * 2;
+      const h =
+        Math.sin(nx * 3 + ny * 2) * 0.4 +
+        Math.cos(nx * 2 - ny * 4) * 0.35 +
+        Math.sin(nx * 5 + ny * 3) * 0.25;
+      const v = Math.max(0, Math.min(255, Math.round(128 + h * 90)));
+      const idx = (y * size + x) * 4;
+      img.data[idx] = v;
+      img.data[idx + 1] = v;
+      img.data[idx + 2] = v;
+      img.data[idx + 3] = 255;
+    }
+  }
+  bctx.putImageData(img, 0, 0);
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(6, 4);
+
+  return { colorMap, bumpMap };
+}
+
+function createLabelTexture(
+  text: string,
+  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "monster" | "portal",
+  hpRatio?: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  const font =
+    style === "harbor"
+      ? "700 22px Cinzel, Georgia, serif"
+      : "600 20px 'Public Sans', sans-serif";
+  ctx.font = font;
+  const padX = 14;
+  const textWidth = Math.ceil(ctx.measureText(text).width);
+  const hasBar = typeof hpRatio === "number";
+  canvas.width = Math.max(108, textWidth + padX * 2);
+  canvas.height = hasBar ? 48 : 40;
+
+  ctx.fillStyle =
+    style === "own"
+      ? "rgba(64, 48, 36, 0.92)"
+      : style === "harbor"
+        ? "rgba(38, 31, 22, 0.90)"
+        : style === "portal"
+          ? "rgba(14, 46, 62, 0.92)"
+          : style === "npc_aggro"
+            ? "rgba(68, 22, 18, 0.90)"
+            : style === "npc"
+              ? "rgba(56, 36, 20, 0.88)"
+              : style === "monster"
+                ? "rgba(12, 48, 38, 0.90)"
+                : "rgba(18, 49, 55, 0.86)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.strokeStyle =
+    style === "own" || style === "harbor"
+      ? "#d8b46f"
+      : style === "portal"
+        ? "#6fdbf0"
+        : style === "npc_aggro"
+          ? "#e06452"
+          : style === "npc"
+            ? "#e39c46"
+            : style === "monster"
+              ? "#55d39b"
+              : "#8eb5b0";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
+
+  ctx.font = font;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    style === "own" || style === "harbor"
+      ? "#f7de9e"
+      : style === "portal"
+        ? "#b7f3ff"
+        : style === "monster"
+          ? "#c9f7e1"
+          : "#eef5f2";
+  ctx.fillText(text, canvas.width / 2, hasBar ? 18 : 21);
+
+  if (hasBar) {
+    const ratio = Math.max(0, Math.min(1, hpRatio));
+    const bx = 10;
+    const bw = canvas.width - 20;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.fillRect(bx, 33, bw, 8);
+    ctx.fillStyle =
+      style === "own"
+        ? "#6fd47b"
+        : style === "monster"
+          ? "#48c48c"
+          : style === "npc_aggro"
+            ? "#dc4b3c"
+            : "#e39c46";
+    ctx.fillRect(bx, 33, Math.round(bw * ratio), 8);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createPopupTexture(text: string, color: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "700 28px 'Public Sans', sans-serif";
+  const w = Math.max(72, Math.ceil(ctx.measureText(text).width) + 20);
+  canvas.width = w;
+  canvas.height = 42;
+  ctx.font = "700 28px 'Public Sans', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "rgba(12, 18, 22, 0.9)";
+  ctx.strokeText(text, w / 2, 22);
+  ctx.fillStyle = color;
+  ctx.fillText(text, w / 2, 22);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function clampZoom(value: number): number {
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100));
+}
+
+export function SeaChart({
+  room,
+  combatEvents,
+  onMove,
+  onSelectTarget,
+  onSetCombatMode,
+  onBoardTarget,
+  onToggleRepair,
+}: {
+  room: RefObject<GameRoom | null>;
+  combatEvents: RefObject<CombatEvent[]>;
+  onMove: (point: Point) => void;
+  onSelectTarget: (targetId: string | null) => void;
+  onSetCombatMode: (mode: CombatMode) => void;
+  onBoardTarget: () => void;
+  onToggleRepair: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const lastKey = useRef(0);
+  const targetZoomRef = useRef(MIN_ZOOM);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [zoomLabel, setZoomLabel] = useState("1.0×");
+
+  function setZoom(next: number) {
+    const clamped = clampZoom(next);
+    targetZoomRef.current = clamped;
+    setZoomLabel(`${clamped.toFixed(1)}×`);
+  }
+
+  useEffect(() => {
+    const target = host.current;
+    if (!target) return;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      setFailed(true);
+      return;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setClearColor(0x0d2b32);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.setAttribute("aria-hidden", "true");
+    target.append(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d2b32);
+
+    const centerX = SEA.width / 2;
+    const centerZ = SEA.height / 2;
+    const camHeight = 850;
+    const camOffsetZ = 650;
+    const camera = new THREE.OrthographicCamera(-800, 800, 500, -500, 1, 4000);
+    let focusX = centerX;
+    let focusZ = centerZ;
+    let baseHalfW = 800;
+    let baseHalfH = 500;
+    camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
+    camera.lookAt(focusX, 0, focusZ);
+
+    const hemiLight = new THREE.HemisphereLight(0xd9eff6, 0x164149, 1.38);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff1d2, 1.55);
+    sunLight.position.set(centerX + 560, 1300, centerZ + 440);
+    sunLight.target.position.set(centerX, 0, centerZ);
+    scene.add(sunLight, sunLight.target);
+
+    const sharedGeometries: THREE.BufferGeometry[] = [];
+    const sharedMaterials: THREE.Material[] = [];
+    const sharedTextures: THREE.Texture[] = [];
+
+    // Outer abyss plane
+    const abyssGeo = new THREE.PlaneGeometry(SEA.width * 2.6, SEA.height * 2.6);
+    abyssGeo.rotateX(-Math.PI / 2);
+    const abyssMat = new THREE.MeshBasicMaterial({ color: 0x0b252b });
+    const abyss = new THREE.Mesh(abyssGeo, abyssMat);
+    abyss.position.set(centerX, -2, centerZ);
+    scene.add(abyss);
+    sharedGeometries.push(abyssGeo);
+    sharedMaterials.push(abyssMat);
+
+    // Playable 2D ocean plane (y = 0)
+    const { colorMap, bumpMap } = createWaterTextures();
+    sharedTextures.push(colorMap, bumpMap);
+
+    const oceanGeo = new THREE.PlaneGeometry(SEA.width, SEA.height);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanMat = new THREE.MeshStandardMaterial({
+      map: colorMap,
+      bumpMap,
+      bumpScale: 1.8,
+      roughness: 0.48,
+      metalness: 0.06,
+    });
+    const ocean = new THREE.Mesh(oceanGeo, oceanMat);
+    ocean.position.set(centerX, 0, centerZ);
+    scene.add(ocean);
+    sharedGeometries.push(oceanGeo);
+    sharedMaterials.push(oceanMat);
+
+    // Sector grid lines (every 200 units)
+    const gridPoints: number[] = [];
+    for (let x = 200; x < SEA.width; x += 200) {
+      gridPoints.push(x, 0.25, 0, x, 0.25, SEA.height);
+    }
+    for (let z = 200; z < SEA.height; z += 200) {
+      gridPoints.push(0, 0.25, z, SEA.width, 0.25, z);
+    }
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute("position", new THREE.Float32BufferAttribute(gridPoints, 3));
+    const gridMat = new THREE.LineBasicMaterial({
+      color: 0x99c6c1,
+      transparent: true,
+      opacity: 0.26,
+    });
+    scene.add(new THREE.LineSegments(gridGeo, gridMat));
+    sharedGeometries.push(gridGeo);
+    sharedMaterials.push(gridMat);
+
+    // Brass outer boundary
+    const borderPoints = [
+      new THREE.Vector3(0, 0.4, 0),
+      new THREE.Vector3(SEA.width, 0.4, 0),
+      new THREE.Vector3(SEA.width, 0.4, SEA.height),
+      new THREE.Vector3(0, 0.4, SEA.height),
+    ];
+    const borderGeo = new THREE.BufferGeometry().setFromPoints(borderPoints);
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xd8b46f });
+    scene.add(new THREE.LineLoop(borderGeo, borderMat));
+    sharedGeometries.push(borderGeo);
+    sharedMaterials.push(borderMat);
+
+    // Destination marker ring
+    const markerGeo = new THREE.RingGeometry(12, 18, 28);
+    markerGeo.rotateX(-Math.PI / 2);
+    const markerMat = new THREE.MeshBasicMaterial({
+      color: 0xf1d082,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const destMarker = new THREE.Mesh(markerGeo, markerMat);
+    destMarker.position.set(centerX, 0.55, centerZ);
+    destMarker.visible = false;
+    scene.add(destMarker);
+    sharedGeometries.push(markerGeo);
+    sharedMaterials.push(markerMat);
+
+    // Selection & weapon rings
+    const ownRingGeo = new THREE.RingGeometry(23, 27, 32);
+    ownRingGeo.rotateX(-Math.PI / 2);
+    const ownRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf1d082,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+    });
+    const aggroRingGeo = new THREE.RingGeometry(22, 26, 32);
+    aggroRingGeo.rotateX(-Math.PI / 2);
+    const aggroRingMat = new THREE.MeshBasicMaterial({
+      color: 0xdc4b3c,
+      transparent: true,
+      opacity: 0.6,
+      side: THREE.DoubleSide,
+    });
+    const passiveNpcRingMat = new THREE.MeshBasicMaterial({
+      color: 0xe39c46,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const targetLockGeo = new THREE.RingGeometry(28, 34, 32);
+    targetLockGeo.rotateX(-Math.PI / 2);
+    const targetLockMat = new THREE.MeshBasicMaterial({
+      color: 0xff6f4c,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+    const targetLockRing = new THREE.Mesh(targetLockGeo, targetLockMat);
+    targetLockRing.visible = false;
+    scene.add(targetLockRing);
+
+    const rangeRingGeo = new THREE.RingGeometry(0.985, 1, 64);
+    rangeRingGeo.rotateX(-Math.PI / 2);
+    const rangeRingMat = new THREE.MeshBasicMaterial({
+      color: 0xd8b46f,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+    });
+    const rangeRing = new THREE.Mesh(rangeRingGeo, rangeRingMat);
+    rangeRing.visible = false;
+    scene.add(rangeRing);
+
+    sharedGeometries.push(ownRingGeo, aggroRingGeo, targetLockGeo, rangeRingGeo);
+    sharedMaterials.push(
+      ownRingMat,
+      aggroRingMat,
+      passiveNpcRingMat,
+      targetLockMat,
+      rangeRingMat,
+    );
+
+    // Wake foam trail InstancedMesh pool
+    const wakeGeo = new THREE.CircleGeometry(7, 12);
+    wakeGeo.rotateX(-Math.PI / 2);
+    const wakeMat = new THREE.MeshBasicMaterial({
+      color: 0xcbe8e6,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const wakeMesh = new THREE.InstancedMesh(wakeGeo, wakeMat, WAKE_POOL_SIZE);
+    wakeMesh.frustumCulled = false;
+    const hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    const wakePool: WakePuff[] = [];
+    for (let i = 0; i < WAKE_POOL_SIZE; i++) {
+      wakePool.push({ active: false, x: 0, z: 0, age: 0 });
+      wakeMesh.setMatrixAt(i, hiddenMatrix);
+    }
+    wakeMesh.instanceMatrix.needsUpdate = true;
+    scene.add(wakeMesh);
+    sharedGeometries.push(wakeGeo);
+    sharedMaterials.push(wakeMat);
+
+    // Glitters InstancedMesh pool (sparkling golden chests/crates)
+    const glitterGeo = new THREE.OctahedronGeometry(7.5, 0);
+    const glitterMat = new THREE.MeshStandardMaterial({
+      color: 0xf7d469,
+      emissive: 0x996914,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    const glitterMesh = new THREE.InstancedMesh(glitterGeo, glitterMat, GLITTER_POOL_SIZE);
+    glitterMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
+    glitterMesh.instanceMatrix.needsUpdate = true;
+    scene.add(glitterMesh);
+    sharedGeometries.push(glitterGeo);
+    sharedMaterials.push(glitterMat);
+
+    const lockboxGeo = new THREE.BoxGeometry(14, 11, 14);
+    const lockboxMat = new THREE.MeshStandardMaterial({
+      color: 0xa64de8,
+      emissive: 0x5c238f,
+      emissiveIntensity: 0.7,
+      roughness: 0.28,
+      metalness: 0.65,
+    });
+    const lockboxMesh = new THREE.InstancedMesh(lockboxGeo, lockboxMat, GLITTER_POOL_SIZE);
+    lockboxMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
+    lockboxMesh.instanceMatrix.needsUpdate = true;
+    scene.add(lockboxMesh);
+    sharedGeometries.push(lockboxGeo);
+    sharedMaterials.push(lockboxMat);
+
+    // Cannonball & Harpoon InstancedMesh pools
+    const cannonballGeo = new THREE.SphereGeometry(3.4, 8, 8);
+    const cannonballMat = new THREE.MeshStandardMaterial({
+      color: 0x22201f,
+      emissive: 0xc25b1a,
+      emissiveIntensity: 0.65,
+      roughness: 0.4,
+    });
+    const cannonballMesh = new THREE.InstancedMesh(cannonballGeo, cannonballMat, PROJ_POOL_SIZE);
+    cannonballMesh.frustumCulled = false;
+
+    const harpoonGeo = new THREE.ConeGeometry(2.2, 16, 6);
+    harpoonGeo.rotateX(Math.PI / 2);
+    const harpoonMat = new THREE.MeshStandardMaterial({
+      color: 0x72f0c3,
+      emissive: 0x1c7d5e,
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+    });
+    const harpoonMesh = new THREE.InstancedMesh(harpoonGeo, harpoonMat, PROJ_POOL_SIZE);
+    harpoonMesh.frustumCulled = false;
+
+    const projPool: ProjectileState[] = [];
+    for (let i = 0; i < PROJ_POOL_SIZE; i++) {
+      projPool.push({
+        active: false,
+        kind: "cannon",
+        fromX: 0,
+        fromZ: 0,
+        toX: 0,
+        toZ: 0,
+        age: 0,
+        duration: 0.45,
+      });
+      cannonballMesh.setMatrixAt(i, hiddenMatrix);
+      harpoonMesh.setMatrixAt(i, hiddenMatrix);
+    }
+    cannonballMesh.instanceMatrix.needsUpdate = true;
+    harpoonMesh.instanceMatrix.needsUpdate = true;
+    scene.add(cannonballMesh, harpoonMesh);
+    sharedGeometries.push(cannonballGeo, harpoonGeo);
+    sharedMaterials.push(cannonballMat, harpoonMat);
+
+    // Hit / Splash expanding ring bursts InstancedMesh pool
+    const splashGeo = new THREE.RingGeometry(8, 12, 20);
+    splashGeo.rotateX(-Math.PI / 2);
+    const splashMat = new THREE.MeshBasicMaterial({
+      color: 0xf7dca0,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_POOL_SIZE);
+    splashMesh.frustumCulled = false;
+    const splashPool: SplashState[] = [];
+    for (let i = 0; i < SPLASH_POOL_SIZE; i++) {
+      splashPool.push({ active: false, x: 0, z: 0, age: 0, duration: 0.5, color: "hit" });
+      splashMesh.setMatrixAt(i, hiddenMatrix);
+    }
+    splashMesh.instanceMatrix.needsUpdate = true;
+    scene.add(splashMesh);
+    sharedGeometries.push(splashGeo);
+    sharedMaterials.push(splashMat);
+
+    let wakeCursor = 0;
+    let projCursor = 0;
+    let splashCursor = 0;
+    const tempMatrix = new THREE.Matrix4();
+    const tempPos = new THREE.Vector3();
+    const tempQuat = new THREE.Quaternion();
+    const tempEuler = new THREE.Euler();
+    const tempScale = new THREE.Vector3();
+
+    const popups: FloatingPopup[] = [];
+
+    function spawnWake(x: number, z: number) {
+      const puff = wakePool[wakeCursor];
+      wakeCursor = (wakeCursor + 1) % WAKE_POOL_SIZE;
+      puff.active = true;
+      puff.x = x;
+      puff.z = z;
+      puff.age = 0;
+    }
+
+    function spawnProjectile(
+      kind: "cannon" | "harpoon",
+      fromX: number,
+      fromZ: number,
+      toX: number,
+      toZ: number,
+    ) {
+      const p = projPool[projCursor];
+      projCursor = (projCursor + 1) % PROJ_POOL_SIZE;
+      p.active = true;
+      p.kind = kind;
+      p.fromX = fromX;
+      p.fromZ = fromZ;
+      p.toX = toX;
+      p.toZ = toZ;
+      p.age = 0;
+      const dist = Math.hypot(toX - fromX, toZ - fromZ);
+      p.duration = kind === "harpoon" ? Math.max(0.18, dist / 650) : Math.max(0.24, dist / 460);
+    }
+
+    function spawnSplash(x: number, z: number, color: "hit" | "loot") {
+      const s = splashPool[splashCursor];
+      splashCursor = (splashCursor + 1) % SPLASH_POOL_SIZE;
+      s.active = true;
+      s.x = x;
+      s.z = z;
+      s.age = 0;
+      s.duration = color === "loot" ? 0.65 : 0.45;
+      s.color = color;
+    }
+
+    function spawnPopup(x: number, z: number, text: string, color: string, startY = 74) {
+      if (popups.length >= 24) {
+        const oldest = popups.shift()!;
+        scene.remove(oldest.sprite);
+        oldest.texture.dispose();
+        oldest.material.dispose();
+      }
+      const texture = createPopupTexture(text, color);
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        depthTest: false,
+        transparent: true,
+      });
+      const sprite = new THREE.Sprite(material);
+      const img = texture.image as HTMLCanvasElement;
+      const h = 24;
+      sprite.scale.set((img.width / img.height) * h, h, 1);
+      sprite.position.set(x, startY, z);
+      sprite.renderOrder = 20;
+      scene.add(sprite);
+      popups.push({ sprite, texture, material, age: 0, duration: 1.15, startY });
+    }
+
+    // Dynamic Map Scenery (Islands, Safe Harbors & Sea-Gate Portals)
+    const fallbackIslandGeo = new THREE.ConeGeometry(80, 26, 16);
+    const fallbackIslandMat = new THREE.MeshStandardMaterial({ color: 0x566b46, roughness: 0.9 });
+    sharedGeometries.push(fallbackIslandGeo);
+    sharedMaterials.push(fallbackIslandMat);
+
+    const mapGroup = new THREE.Group();
+    scene.add(mapGroup);
+    let currentMapId: MapId | null = null;
+    let mapGeometries: THREE.BufferGeometry[] = [];
+    let mapMaterials: THREE.Material[] = [];
+    let mapTextures: THREE.Texture[] = [];
+    const islandGroups = new Map<string, { root: THREE.Group; fallback: THREE.Mesh; loaded: boolean }>();
+    const portalRings: THREE.Mesh[] = [];
+    let territoryRingMat: THREE.MeshBasicMaterial | null = null;
+    let territoryLanternMat: THREE.MeshStandardMaterial | null = null;
+    let territoryLabelSprite: THREE.Sprite | null = null;
+    let territoryLabelTex: THREE.CanvasTexture | null = null;
+    let territoryLabelMat: THREE.SpriteMaterial | null = null;
+    let lastTerritoryLabelText = "";
+
+    function clearMapScenery() {
+      while (mapGroup.children.length > 0) mapGroup.remove(mapGroup.children[0]);
+      islandGroups.clear();
+      portalRings.length = 0;
+      territoryRingMat = null;
+      territoryLanternMat = null;
+      territoryLabelSprite = null;
+      if (territoryLabelTex) {
+        territoryLabelTex.dispose();
+        territoryLabelTex = null;
+      }
+      if (territoryLabelMat) {
+        territoryLabelMat.dispose();
+        territoryLabelMat = null;
+      }
+      lastTerritoryLabelText = "";
+      for (const geo of mapGeometries) geo.dispose();
+      for (const mat of mapMaterials) mat.dispose();
+      for (const tex of mapTextures) tex.dispose();
+      mapGeometries = [];
+      mapMaterials = [];
+      mapTextures = [];
+    }
+
+    function buildMapScenery(mapId: MapId) {
+      clearMapScenery();
+      currentMapId = mapId;
+      const mapDef = MAPS[mapId];
+      oceanMat.color.setHex(mapDef.waterTintHex);
+      const cachedTown = registry.getCached("town_haven");
+
+      for (const island of mapDef.islands) {
+        const root = new THREE.Group();
+        root.position.set(island.x, 0, island.y);
+
+        const safeGeo = new THREE.RingGeometry(
+          island.safeZoneRadius - 4,
+          island.safeZoneRadius,
+          64,
+        );
+        safeGeo.rotateX(-Math.PI / 2);
+        const safeMat = new THREE.MeshBasicMaterial({
+          color: 0xd8b46f,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+        });
+        const safeRing = new THREE.Mesh(safeGeo, safeMat);
+        safeRing.position.y = 0.35;
+        root.add(safeRing);
+        mapGeometries.push(safeGeo);
+        mapMaterials.push(safeMat);
+
+        const shoreGeo = new THREE.RingGeometry(
+          island.collisionRadius - 2,
+          island.collisionRadius + 1,
+          48,
+        );
+        shoreGeo.rotateX(-Math.PI / 2);
+        const shoreMat = new THREE.MeshBasicMaterial({
+          color: 0xcfe8e4,
+          transparent: true,
+          opacity: 0.3,
+          side: THREE.DoubleSide,
+        });
+        const shoreRing = new THREE.Mesh(shoreGeo, shoreMat);
+        shoreRing.position.y = 0.38;
+        root.add(shoreRing);
+        mapGeometries.push(shoreGeo);
+        mapMaterials.push(shoreMat);
+
+        const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
+        fallback.position.y = 10;
+        let loaded = false;
+        if (cachedTown) {
+          root.add(cachedTown.clone(true));
+          loaded = true;
+        } else {
+          root.add(fallback);
+        }
+
+        const labelTex = createLabelTexture(`${island.name} · Safe Harbor`, "harbor");
+        const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
+        const label = new THREE.Sprite(labelMat);
+        const img = labelTex.image as HTMLCanvasElement;
+        const lh = 26;
+        label.scale.set((img.width / img.height) * lh, lh, 1);
+        label.position.set(0, 74, 0);
+        label.renderOrder = 9;
+        root.add(label);
+        mapTextures.push(labelTex);
+        mapMaterials.push(labelMat);
+
+        mapGroup.add(root);
+        islandGroups.set(island.id, { root, fallback, loaded });
+      }
+
+      for (const portal of mapDef.portals) {
+        const root = new THREE.Group();
+        root.position.set(portal.x, 0, portal.y);
+
+        const outerGeo = new THREE.RingGeometry(portal.radius - 6, portal.radius, 40);
+        outerGeo.rotateX(-Math.PI / 2);
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: 0x6fdbf0,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+        });
+        const outerRing = new THREE.Mesh(outerGeo, outerMat);
+        outerRing.position.y = 0.6;
+        root.add(outerRing);
+        portalRings.push(outerRing);
+
+        const innerGeo = new THREE.CircleGeometry(portal.radius - 8, 32);
+        innerGeo.rotateX(-Math.PI / 2);
+        const innerMat = new THREE.MeshBasicMaterial({
+          color: 0x20a4c4,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+        });
+        const innerDisc = new THREE.Mesh(innerGeo, innerMat);
+        innerDisc.position.y = 0.5;
+        root.add(innerDisc);
+
+        const labelTex = createLabelTexture(portal.label, "portal");
+        const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
+        const label = new THREE.Sprite(labelMat);
+        const img = labelTex.image as HTMLCanvasElement;
+        const lh = 24;
+        label.scale.set((img.width / img.height) * lh, lh, 1);
+        label.position.set(0, 44, 0);
+        label.renderOrder = 11;
+        root.add(label);
+
+        mapGeometries.push(outerGeo, innerGeo);
+        mapMaterials.push(outerMat, innerMat, labelMat);
+        mapTextures.push(labelTex);
+        mapGroup.add(root);
+      }
+
+      if (mapDef.territory) {
+        const t = mapDef.territory;
+        const root = new THREE.Group();
+        root.position.set(t.x, 0, t.y);
+
+        const capGeo = new THREE.RingGeometry(t.captureRadius - 5, t.captureRadius, 56);
+        capGeo.rotateX(-Math.PI / 2);
+        territoryRingMat = new THREE.MeshBasicMaterial({
+          color: 0xf1d082,
+          transparent: true,
+          opacity: 0.7,
+          side: THREE.DoubleSide,
+        });
+        const capRing = new THREE.Mesh(capGeo, territoryRingMat);
+        capRing.position.y = 0.52;
+        root.add(capRing);
+
+        const baseGeo = new THREE.CylinderGeometry(14, 18, 12, 8);
+        const baseMat = new THREE.MeshStandardMaterial({ color: 0x6b6458, roughness: 0.85 });
+        const base = new THREE.Mesh(baseGeo, baseMat);
+        base.position.y = 5;
+        root.add(base);
+
+        const towerGeo = new THREE.CylinderGeometry(6, 10, 34, 8);
+        const towerMat = new THREE.MeshStandardMaterial({
+          color: 0xb89352,
+          roughness: 0.45,
+          metalness: 0.55,
+        });
+        const tower = new THREE.Mesh(towerGeo, towerMat);
+        tower.position.y = 26;
+        root.add(tower);
+
+        const lanternGeo = new THREE.SphereGeometry(7.5, 12, 12);
+        territoryLanternMat = new THREE.MeshStandardMaterial({
+          color: 0xf7de9e,
+          emissive: 0xd49a2a,
+          emissiveIntensity: 0.9,
+          roughness: 0.25,
+        });
+        const lantern = new THREE.Mesh(lanternGeo, territoryLanternMat);
+        lantern.position.y = 46;
+        root.add(lantern);
+
+        const initialText = `${t.name} · Unclaimed`;
+        lastTerritoryLabelText = initialText;
+        territoryLabelTex = createLabelTexture(initialText, "harbor");
+        territoryLabelMat = new THREE.SpriteMaterial({
+          map: territoryLabelTex,
+          depthTest: false,
+        });
+        territoryLabelSprite = new THREE.Sprite(territoryLabelMat);
+        applyLabelScale(territoryLabelSprite, territoryLabelTex, 26);
+        territoryLabelSprite.position.set(0, 70, 0);
+        territoryLabelSprite.renderOrder = 12;
+        root.add(territoryLabelSprite);
+
+        mapGeometries.push(capGeo, baseGeo, towerGeo, lanternGeo);
+        mapMaterials.push(territoryRingMat, baseMat, towerMat, territoryLanternMat);
+        mapGroup.add(root);
+      }
+    }
+
+    const registry = new ModelRegistry();
+    buildMapScenery("1-1");
+
+    // Fallback blockout geometries
+    const hullShape = new THREE.Shape();
+    hullShape.moveTo(0, 20);
+    hullShape.quadraticCurveTo(9, 8, 8.5, -14);
+    hullShape.lineTo(5, -19);
+    hullShape.lineTo(-5, -19);
+    hullShape.lineTo(-8.5, -14);
+    hullShape.quadraticCurveTo(-9, 8, 0, 20);
+    const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
+      depth: 7,
+      bevelEnabled: true,
+      bevelThickness: 0.8,
+      bevelSize: 0.6,
+      bevelSegments: 1,
+    });
+    hullGeo.rotateX(Math.PI / 2);
+    hullGeo.translate(0, 4.5, 0);
+    const deckGeo = new THREE.BoxGeometry(10, 1.4, 24);
+    deckGeo.translate(0, 5.2, -2);
+    const mastGeo = new THREE.CylinderGeometry(0.65, 1.0, 29, 8);
+    mastGeo.translate(0, 19.5, 0);
+    const sailGeo = new THREE.BoxGeometry(19, 15, 1.2);
+    sailGeo.translate(0, 20.5, 2.2);
+    const shadowGeo = new THREE.CircleGeometry(21, 18);
+    shadowGeo.rotateX(-Math.PI / 2);
+    shadowGeo.scale(0.85, 1, 1.25);
+
+    const serpentFallbackGeo = new THREE.TorusKnotGeometry(9, 2.8, 32, 6, 2, 3);
+    serpentFallbackGeo.translate(0, 8, 0);
+
+    const ownHullMat = new THREE.MeshStandardMaterial({ color: 0x8f6232, roughness: 0.72 });
+    const otherHullMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.78 });
+    const npcHullMat = new THREE.MeshStandardMaterial({ color: 0x2e2119, roughness: 0.8 });
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0xb99260, roughness: 0.85 });
+    const ownSailMat = new THREE.MeshStandardMaterial({ color: 0xf7e6be, roughness: 0.68 });
+    const otherSailMat = new THREE.MeshStandardMaterial({ color: 0xd6e6e1, roughness: 0.74 });
+    const npcSailMat = new THREE.MeshStandardMaterial({ color: 0x5d2520, roughness: 0.76 });
+    const serpentFallbackMat = new THREE.MeshStandardMaterial({ color: 0x1e6b43, roughness: 0.45 });
+    const shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x071a20,
+      transparent: true,
+      opacity: 0.34,
+    });
+
+    sharedGeometries.push(hullGeo, deckGeo, mastGeo, sailGeo, shadowGeo, serpentFallbackGeo);
+    sharedMaterials.push(
+      ownHullMat,
+      otherHullMat,
+      npcHullMat,
+      deckMat,
+      ownSailMat,
+      otherSailMat,
+      npcSailMat,
+      serpentFallbackMat,
+      shadowMat,
+    );
+
+    function createBlockoutHull(variant: "own" | "other" | "npc"): THREE.Group {
+      const hull = new THREE.Group();
+      hull.scale.setScalar(1.25);
+      hull.add(
+        new THREE.Mesh(
+          hullGeo,
+          variant === "own" ? ownHullMat : variant === "npc" ? npcHullMat : otherHullMat,
+        ),
+        new THREE.Mesh(deckGeo, deckMat),
+        new THREE.Mesh(mastGeo, deckMat),
+        new THREE.Mesh(
+          sailGeo,
+          variant === "own" ? ownSailMat : variant === "npc" ? npcSailMat : otherSailMat,
+        ),
+      );
+      return hull;
+    }
+
+    function applyLabelScale(label: THREE.Sprite, texture: THREE.CanvasTexture, height = 28) {
+      const img = texture.image as HTMLCanvasElement;
+      label.scale.set((img.width / img.height) * height, height, 1);
+    }
+
+    const shipViews = new Map<string, ShipView>();
+    const npcViews = new Map<string, NpcView>();
+    const monsterViews = new Map<string, MonsterView>();
+    let entityCounter = 0;
+    let active = true;
+
+    function toShipAssetId(raw: string): ModelAssetId {
+      if (raw === "ship_corvette" || raw === "ship_frigate") return raw;
+      return "ship_cutter";
+    }
+
+    function toNpcAssetId(raw: string): ModelAssetId {
+      if (raw === "ship_frigate") return "ship_frigate";
+      return "npc_raider";
+    }
+
+    function formatShipLabel(name: string, guildTag: string, own: boolean): string {
+      const prefix = guildTag ? `[${guildTag}] ` : "";
+      return `${prefix}${name}${own ? " · You" : ""}`;
+    }
+
+    function attachShipModel(view: ShipView, prototype: THREE.Group, assetId: ModelAssetId) {
+      const { group, ownedMaterials } = registry.cloneShipAsset(prototype, view.own);
+      view.root.remove(view.hull);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.hull = group;
+      view.hull.rotation.y = view.yaw;
+      view.modelMaterials = ownedMaterials;
+      view.usingGlb = true;
+      view.assetId = assetId;
+      view.root.add(view.hull);
+    }
+
+    function attachNpcModel(view: NpcView, prototype: THREE.Group) {
+      const { group, ownedMaterials } = registry.cloneNpcAsset(prototype, view.tier);
+      view.root.remove(view.hull);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.hull = group;
+      view.hull.rotation.y = view.yaw;
+      view.modelMaterials = ownedMaterials;
+      view.usingGlb = true;
+      view.root.add(view.hull);
+    }
+
+    function attachMonsterModel(view: MonsterView, prototype: THREE.Group) {
+      const { group, ownedMaterials } = registry.cloneMonsterAsset(prototype);
+      view.root.remove(view.body);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.body = group;
+      view.body.rotation.y = view.yaw;
+      view.modelMaterials = ownedMaterials;
+      view.usingGlb = true;
+      view.root.add(view.body);
+    }
+
+    function createShipView(
+      name: string,
+      guildTag: string,
+      own: boolean,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+      assetId: ModelAssetId,
+    ): ShipView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.2;
+      root.add(shadow);
+
+      let ownRing: THREE.Mesh | null = null;
+      if (own) {
+        ownRing = new THREE.Mesh(ownRingGeo, ownRingMat);
+        ownRing.position.y = 0.42;
+        root.add(ownRing);
+      }
+
+      const hull = createBlockoutHull(own ? "own" : "other");
+      root.add(hull);
+
+      const displayText = formatShipLabel(name, guildTag, own);
+      const labelTexture = createLabelTexture(
+        displayText,
+        own ? "own" : "other",
+        maxHp > 0 ? hp / maxHp : 1,
+      );
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, 30);
+      label.position.set(0, 62, 0);
+      label.renderOrder = 10;
+      root.add(label);
+
+      scene.add(root);
+
+      const view: ShipView = {
+        root,
+        hull,
+        ownRing,
+        label,
+        labelTexture,
+        labelMaterial,
+        modelMaterials: [],
+        usingGlb: false,
+        assetId,
+        own,
+        phase: entityCounter++ * 1.7,
+        yaw: Math.PI / 2,
+        wakeTimer: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+        name,
+        guildTag,
+      };
+      const cachedShip = registry.getCached(assetId);
+      if (cachedShip) attachShipModel(view, cachedShip, assetId);
+      return view;
+    }
+
+    function createNpcView(
+      name: string,
+      assetId: ModelAssetId,
+      tier: number,
+      aggressive: boolean,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): NpcView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.2;
+      root.add(shadow);
+
+      const hostileRing = new THREE.Mesh(
+        aggroRingGeo,
+        aggressive ? aggroRingMat : passiveNpcRingMat,
+      );
+      if (tier >= 3) hostileRing.scale.set(1.55, 1.55, 1);
+      hostileRing.position.y = 0.4;
+      root.add(hostileRing);
+
+      const hull = createBlockoutHull("npc");
+      root.add(hull);
+
+      const displayName = tier >= 3 ? `[EVENT] ${name}` : name;
+      const labelTexture = createLabelTexture(
+        displayName,
+        aggressive ? "npc_aggro" : "npc",
+        maxHp > 0 ? hp / maxHp : 1,
+      );
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, tier >= 3 ? 32 : 28);
+      label.position.set(0, tier >= 3 ? 68 : 58, 0);
+      label.renderOrder = 10;
+      root.add(label);
+
+      scene.add(root);
+
+      const view: NpcView = {
+        root,
+        hull,
+        hostileRing,
+        label,
+        labelTexture,
+        labelMaterial,
+        modelMaterials: [],
+        usingGlb: false,
+        assetId,
+        tier,
+        name: displayName,
+        phase: entityCounter++ * 1.3,
+        yaw: Math.PI / 2,
+        wakeTimer: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+      };
+      const cached = registry.getCached(assetId);
+      if (cached) attachNpcModel(view, cached);
+      return view;
+    }
+
+    function createMonsterView(
+      name: string,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): MonsterView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.2;
+      root.add(shadow);
+
+      const body = new THREE.Group();
+      body.add(new THREE.Mesh(serpentFallbackGeo, serpentFallbackMat));
+      root.add(body);
+
+      const labelTexture = createLabelTexture(name, "monster", maxHp > 0 ? hp / maxHp : 1);
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, 28);
+      label.position.set(0, 48, 0);
+      label.renderOrder = 10;
+      root.add(label);
+
+      scene.add(root);
+
+      const view: MonsterView = {
+        root,
+        body,
+        label,
+        labelTexture,
+        labelMaterial,
+        modelMaterials: [],
+        usingGlb: false,
+        name,
+        phase: entityCounter++ * 2.1,
+        yaw: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+      };
+      const cached = registry.getCached("monster_serpent");
+      if (cached) attachMonsterModel(view, cached);
+      return view;
+    }
+
+    function disposeView<
+      T extends {
+        root: THREE.Group;
+        modelMaterials: THREE.Material[];
+        labelTexture: THREE.CanvasTexture;
+        labelMaterial: THREE.SpriteMaterial;
+      },
+    >(view: T) {
+      scene.remove(view.root);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.labelTexture.dispose();
+      view.labelMaterial.dispose();
+    }
+
+    // Load Blender-authored .glb models asynchronously
+    void registry.load("town_haven").then(proto => {
+      if (!active || !proto) return;
+      for (const entry of islandGroups.values()) {
+        if (entry.loaded) continue;
+        entry.root.remove(entry.fallback);
+        entry.root.add(proto.clone(true));
+        entry.loaded = true;
+      }
+    });
+    for (const shipAsset of ["ship_cutter", "ship_corvette", "ship_frigate"] as const) {
+      void registry.load(shipAsset).then(proto => {
+        if (!active || !proto) return;
+        for (const view of shipViews.values()) {
+          if (view.assetId === shipAsset && !view.usingGlb) {
+            attachShipModel(view, proto, shipAsset);
+          }
+        }
+        for (const view of npcViews.values()) {
+          if (view.assetId === shipAsset && !view.usingGlb) {
+            attachNpcModel(view, proto);
+          }
+        }
+      });
+    }
+    void registry.load("npc_raider").then(proto => {
+      if (!active || !proto) return;
+      for (const view of npcViews.values()) {
+        if (view.assetId === "npc_raider" && !view.usingGlb) attachNpcModel(view, proto);
+      }
+    });
+    void registry.load("monster_serpent").then(proto => {
+      if (!active || !proto) return;
+      for (const view of monsterViews.values()) {
+        if (!view.usingGlb) attachMonsterModel(view, proto);
+      }
+    });
+
+    const sinTheta = camHeight / Math.hypot(camHeight, camOffsetZ);
+    function layout() {
+      const width = Math.max(1, target!.clientWidth);
+      const height = Math.max(1, target!.clientHeight);
+      const aspect = width / height;
+      const neededW = SEA.width * 1.06;
+      const neededH = SEA.height * sinTheta * 1.12;
+      baseHalfH = Math.max(neededH / 2, neededW / 2 / aspect);
+      baseHalfW = baseHalfH * aspect;
+
+      camera.left = -baseHalfW;
+      camera.right = baseHalfW;
+      camera.top = baseHalfH;
+      camera.bottom = -baseHalfH;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height, false);
+    }
+
+    const observer = new ResizeObserver(layout);
+    observer.observe(target);
+    layout();
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const seaPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitPoint = new THREE.Vector3();
+
+    function handlePointerDown(event: PointerEvent) {
+      if (event.button !== 0) return;
+      target!.focus();
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      if (!raycaster.ray.intersectPlane(seaPlane, hitPoint)) return;
+
+      const gx = hitPoint.x;
+      const gz = hitPoint.z;
+      const gameRoom = room.current;
+      const state = gameRoom?.state;
+
+      if (gameRoom && state) {
+        // 1. Pick nearest targetable entity within 38 units
+        let bestId: string | null = null;
+        let bestDist = 38;
+
+        for (const [id, npc] of state.npcs) {
+          const d = Math.hypot(npc.x - gx, npc.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("npc", id);
+          }
+        }
+        for (const [id, monster] of state.monsters) {
+          const d = Math.hypot(monster.x - gx, monster.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("monster", id);
+          }
+        }
+        for (const [id, ship] of state.ships) {
+          if (id === gameRoom.sessionId) continue;
+          const d = Math.hypot(ship.x - gx, ship.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("ship", id);
+          }
+        }
+        if (bestId) {
+          onSelectTarget(bestId);
+          return;
+        }
+
+        // 2. Sail directly into clicked Sea-Gate Portal
+        const activeMap = isValidMapId(state.mapId) ? MAPS[state.mapId] : MAPS["1-1"];
+        for (const portal of activeMap.portals) {
+          if (Math.hypot(portal.x - gx, portal.y - gz) <= portal.radius + 14) {
+            const parsed = destination({ x: Math.round(portal.x), y: Math.round(portal.y) });
+            if (parsed) onMove(parsed);
+            return;
+          }
+        }
+
+        // 3. Sail directly to clicked Drift Glitter
+        for (const glitter of state.glitters.values()) {
+          if (Math.hypot(glitter.x - gx, glitter.y - gz) <= 30) {
+            const parsed = destination({ x: Math.round(glitter.x), y: Math.round(glitter.y) });
+            if (parsed) onMove(parsed);
+            return;
+          }
+        }
+      }
+
+      // 3. Fall back to open-water click-to-sail
+      const parsed = destination({ x: Math.round(gx), y: Math.round(gz) });
+      if (parsed) onMove(parsed);
+    }
+
+    function handleWheel(event: WheelEvent) {
+      event.preventDefault();
+      const deltaZoom = event.deltaY < 0 ? 0.25 : -0.25;
+      setZoom(targetZoomRef.current + deltaZoom);
+    }
+
+    renderer.domElement.addEventListener("pointerdown", handlePointerDown);
+    renderer.domElement.addEventListener("wheel", handleWheel, { passive: false });
+
+    let lastTime = performance.now();
+    let elapsed = 0;
+
+    renderer.setAnimationLoop(now => {
+      const delta = Math.min(Math.max((now - lastTime) / 1000, 0), 0.1);
+      lastTime = now;
+      elapsed += delta;
+
+      colorMap.offset.x = (colorMap.offset.x + delta * 0.014) % 1;
+      colorMap.offset.y = (colorMap.offset.y + delta * 0.008) % 1;
+      bumpMap.offset.x = (bumpMap.offset.x - delta * 0.012) % 1;
+      bumpMap.offset.y = (bumpMap.offset.y + delta * 0.011) % 1;
+
+      // Drain queued combat events into VFX
+      const queued = combatEvents.current;
+      if (queued.length > 0) {
+        while (queued.length > 0) {
+          const ev = queued.shift()!;
+          if (ev.type === "shot") {
+            spawnProjectile(ev.weapon, ev.fromX, ev.fromY, ev.toX, ev.toY);
+            spawnSplash(ev.toX, ev.toY, "hit");
+            if (ev.weapon === "harpoon") seaAudio.playHarpoon();
+            else seaAudio.playCannon();
+            spawnPopup(
+              ev.toX,
+              ev.toY,
+              `-${ev.damage}${ev.sunk ? "!" : ""}`,
+              ev.weapon === "harpoon" ? "#72f0c3" : "#ff9b70",
+            );
+          } else if (ev.type === "board") {
+            spawnSplash(ev.toX, ev.toY, "loot");
+            seaAudio.playBoard();
+            spawnPopup(
+              ev.toX,
+              ev.toY,
+              `Boarded! -${ev.damage}`,
+              "#f7d469",
+              78,
+            );
+          } else if (ev.type === "burn") {
+            spawnSplash(ev.x, ev.y, "hit");
+            spawnPopup(ev.x, ev.y, `-${ev.damage} Burn${ev.sunk ? "!" : ""}`, "#ff732e", 72);
+          } else if (ev.type === "loot") {
+            spawnSplash(ev.x, ev.y, "loot");
+            seaAudio.playLoot();
+            const dbSuffix = ev.doubloons && ev.doubloons > 0 ? ` · +${ev.doubloons} Db` : "";
+            const msg =
+              ev.kind === "lockbox"
+                ? `Lockbox! +${ev.gold}g${dbSuffix} · +5 AP`
+                : ev.xp > 0
+                  ? `+${ev.gold}g${dbSuffix} · +${ev.xp} XP`
+                  : `+${ev.gold}g${dbSuffix}`;
+            spawnPopup(ev.x, ev.y, msg, ev.kind === "lockbox" ? "#d99bff" : "#f7d469", 56);
+          } else if (ev.type === "repair") {
+            seaAudio.playRepair();
+            spawnPopup(ev.x, ev.y, `+${ev.healed} HP`, "#7ce087", 54);
+          } else if (ev.type === "respawn") {
+            spawnSplash(ev.x, ev.y, "hit");
+            spawnPopup(ev.x, ev.y, "Respawned", "#f7de9e", 64);
+          }
+        }
+      }
+
+      const gameRoom = room.current;
+      const state = gameRoom?.state;
+      const activeMapId: MapId = state && isValidMapId(state.mapId) ? state.mapId : "1-1";
+      if (currentMapId !== activeMapId) {
+        buildMapScenery(activeMapId);
+      }
+      const portalPulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
+      for (const ring of portalRings) ring.scale.set(portalPulse, portalPulse, 1);
+
+      const mapTerritory = MAPS[activeMapId].territory;
+      if (mapTerritory && state && territoryLabelSprite && territoryLabelMat && territoryRingMat && territoryLanternMat) {
+        const ownerText = state.territoryOwnerTag
+          ? `[${state.territoryOwnerTag}] ${state.territoryOwnerName}`
+          : "Unclaimed";
+        const pct = Math.round((state.territoryProgress ?? 0) * 100);
+        const capText =
+          pct > 0 && state.territoryContenderTag
+            ? ` · [${state.territoryContenderTag}] ${pct}%`
+            : "";
+        const nextText = `${mapTerritory.name} · ${ownerText}${capText}`;
+        if (nextText !== lastTerritoryLabelText) {
+          lastTerritoryLabelText = nextText;
+          if (territoryLabelTex) territoryLabelTex.dispose();
+          territoryLabelTex = createLabelTexture(nextText, "harbor");
+          territoryLabelMat.map = territoryLabelTex;
+          territoryLabelMat.needsUpdate = true;
+          applyLabelScale(territoryLabelSprite, territoryLabelTex, 26);
+        }
+        const ringColor = pct > 0 ? 0xff9b4a : state.territoryOwnerTag ? 0x6fd47b : 0xf1d082;
+        territoryRingMat.color.setHex(ringColor);
+        territoryLanternMat.emissive.setHex(ringColor);
+      }
+
+      const ships = state?.ships;
+      const npcs = state?.npcs;
+      const monsters = state?.monsters;
+      const glitters = state?.glitters;
+
+      // Remove departed entities
+      for (const [id, view] of shipViews) {
+        if (!ships?.has(id)) {
+          disposeView(view);
+          shipViews.delete(id);
+        }
+      }
+      for (const [id, view] of npcViews) {
+        if (!npcs?.has(id)) {
+          disposeView(view);
+          npcViews.delete(id);
+        }
+      }
+      for (const [id, view] of monsterViews) {
+        if (!monsters?.has(id)) {
+          disposeView(view);
+          monsterViews.delete(id);
+        }
+      }
+
+      let ownShipVisible = false;
+      let ownX = centerX;
+      let ownZ = centerZ;
+      let hasOwn = false;
+      let ownTargetId = "";
+      const blend = Math.min(1, delta / 0.07);
+
+      // Update player ships
+      if (ships && gameRoom) {
+        for (const [id, ship] of ships) {
+          const own = id === gameRoom.sessionId;
+          const desiredAsset = toShipAssetId(ship.shipAssetId);
+          let view = shipViews.get(id);
+          if (!view) {
+            view = createShipView(
+              ship.name,
+              ship.guildTag ?? "",
+              own,
+              ship.x,
+              ship.y,
+              ship.hp,
+              ship.maxHp,
+              desiredAsset,
+            );
+            shipViews.set(id, view);
+          } else if (view.assetId !== desiredAsset || !view.usingGlb) {
+            view.assetId = desiredAsset;
+            const proto = registry.getCached(desiredAsset);
+            if (proto) attachShipModel(view, proto, desiredAsset);
+          }
+
+          const currentTag = ship.guildTag ?? "";
+          if (
+            Math.round(ship.hp) !== view.lastHp ||
+            Math.round(ship.maxHp) !== view.lastMaxHp ||
+            currentTag !== view.guildTag
+          ) {
+            view.lastHp = Math.round(ship.hp);
+            view.lastMaxHp = Math.round(ship.maxHp);
+            view.guildTag = currentTag;
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              formatShipLabel(view.name, view.guildTag, own),
+              own ? "own" : "other",
+              ship.maxHp > 0 ? ship.hp / ship.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 30);
+          }
+
+          const moveDx = ship.destinationX - view.root.position.x;
+          const moveDz = ship.destinationY - view.root.position.z;
+          const dist = Math.hypot(moveDx, moveDz);
+
+          view.root.position.x += (ship.x - view.root.position.x) * blend;
+          view.root.position.z += (ship.y - view.root.position.z) * blend;
+
+          if (dist > 2) {
+            const targetYaw = Math.atan2(moveDx, moveDz);
+            view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 8);
+            view.wakeTimer += delta;
+            if (view.wakeTimer >= 0.13) {
+              view.wakeTimer = 0;
+              spawnWake(
+                view.root.position.x - Math.sin(view.yaw) * 20,
+                view.root.position.z - Math.cos(view.yaw) * 20,
+              );
+            }
+          } else {
+            view.wakeTimer = 0;
+          }
+
+          view.hull.rotation.y = view.yaw;
+          view.hull.position.y = Math.sin(elapsed * 2.2 + view.phase) * 0.65;
+          view.hull.rotation.z = Math.sin(elapsed * 1.8 + view.phase) * 0.04;
+
+          if (own) {
+            hasOwn = true;
+            ownX = view.root.position.x;
+            ownZ = view.root.position.z;
+            ownTargetId = ship.targetId;
+            const remaining = Math.hypot(ship.destinationX - ship.x, ship.destinationY - ship.y);
+            if (remaining > 4) {
+              ownShipVisible = true;
+              destMarker.position.set(ship.destinationX, 0.55, ship.destinationY);
+              const pulse = 1 + Math.sin(elapsed * 4) * 0.12;
+              destMarker.scale.set(pulse, pulse, 1);
+            }
+          }
+        }
+      }
+      destMarker.visible = ownShipVisible;
+
+      // Update NPC ships
+      if (npcs) {
+        for (const [id, npc] of npcs) {
+          let view = npcViews.get(id);
+          if (!view) {
+            view = createNpcView(
+              npc.name,
+              toNpcAssetId(npc.assetId),
+              npc.tier,
+              npc.aggressive,
+              npc.x,
+              npc.y,
+              npc.hp,
+              npc.maxHp,
+            );
+            npcViews.set(id, view);
+          }
+
+          if (Math.round(npc.hp) !== view.lastHp || Math.round(npc.maxHp) !== view.lastMaxHp) {
+            view.lastHp = Math.round(npc.hp);
+            view.lastMaxHp = Math.round(npc.maxHp);
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              view.name,
+              npc.aggressive ? "npc_aggro" : "npc",
+              npc.maxHp > 0 ? npc.hp / npc.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, npc.tier >= 3 ? 32 : 28);
+          }
+
+          const moveDx = npc.destinationX - view.root.position.x;
+          const moveDz = npc.destinationY - view.root.position.z;
+          const dist = Math.hypot(moveDx, moveDz);
+          view.root.position.x += (npc.x - view.root.position.x) * blend;
+          view.root.position.z += (npc.y - view.root.position.z) * blend;
+
+          if (dist > 2) {
+            const targetYaw = Math.atan2(moveDx, moveDz);
+            view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 6);
+            view.wakeTimer += delta;
+            if (view.wakeTimer >= 0.19) {
+              view.wakeTimer = 0;
+              spawnWake(
+                view.root.position.x - Math.sin(view.yaw) * 18,
+                view.root.position.z - Math.cos(view.yaw) * 18,
+              );
+            }
+          }
+          view.hull.rotation.y = view.yaw;
+          view.hull.position.y = Math.sin(elapsed * 2.0 + view.phase) * 0.65;
+          view.hull.rotation.z = Math.sin(elapsed * 1.6 + view.phase) * 0.045;
+        }
+      }
+
+      // Update Sea Monsters
+      if (monsters) {
+        for (const [id, monster] of monsters) {
+          let view = monsterViews.get(id);
+          if (!view) {
+            view = createMonsterView(monster.name, monster.x, monster.y, monster.hp, monster.maxHp);
+            monsterViews.set(id, view);
+          }
+
+          if (
+            Math.round(monster.hp) !== view.lastHp ||
+            Math.round(monster.maxHp) !== view.lastMaxHp
+          ) {
+            view.lastHp = Math.round(monster.hp);
+            view.lastMaxHp = Math.round(monster.maxHp);
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              monster.name,
+              "monster",
+              monster.maxHp > 0 ? monster.hp / monster.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 28);
+          }
+
+          const moveDx = monster.destinationX - view.root.position.x;
+          const moveDz = monster.destinationY - view.root.position.z;
+          const dist = Math.hypot(moveDx, moveDz);
+          view.root.position.x += (monster.x - view.root.position.x) * blend;
+          view.root.position.z += (monster.y - view.root.position.z) * blend;
+
+          if (dist > 2) {
+            const targetYaw = Math.atan2(moveDx, moveDz);
+            view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 5);
+          }
+          view.body.rotation.y = view.yaw + Math.sin(elapsed * 2.4 + view.phase) * 0.1;
+          const mScale = monster.maxHp >= 320 ? 1.55 : monster.maxHp >= 220 ? 1.32 : 1.0;
+          view.body.scale.setScalar(mScale);
+          view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.4 - 0.5;
+          view.body.rotation.x = Math.sin(elapsed * 2.2 + view.phase) * 0.06;
+        }
+      }
+
+      // Target lock reticle & weapon range ring
+      let lockPos: Point | null = null;
+      let lockKind: "ship" | "npc" | "monster" | null = null;
+      if (hasOwn && ownTargetId) {
+        const parsed = parseTargetId(ownTargetId);
+        if (parsed) {
+          lockKind = parsed.kind;
+          if (parsed.kind === "npc") {
+            const v = npcViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          } else if (parsed.kind === "monster") {
+            const v = monsterViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          } else {
+            const v = shipViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          }
+        }
+      }
+      if (lockPos && lockKind) {
+        const pulse = 1 + Math.sin(elapsed * 6) * 0.1;
+        targetLockRing.visible = true;
+        targetLockRing.position.set(lockPos.x, 0.58, lockPos.y);
+        targetLockRing.scale.set(pulse, pulse, 1);
+        targetLockMat.color.setHex(lockKind === "monster" ? 0x55e0a2 : 0xff6f4c);
+
+        const r = lockKind === "monster" ? COMBAT.harpoonRange : COMBAT.cannonRange;
+        rangeRing.visible = true;
+        rangeRing.position.set(ownX, 0.36, ownZ);
+        rangeRing.scale.set(r, r, 1);
+        rangeRingMat.color.setHex(lockKind === "monster" ? 0x48c48c : 0xd8b46f);
+      } else {
+        targetLockRing.visible = false;
+        rangeRing.visible = false;
+      }
+
+      // Update Drift / Wreck Glitters & Sunken Lockboxes InstancedMeshes
+      let gIdx = 0;
+      let lbIdx = 0;
+      if (glitters) {
+        for (const glitter of glitters.values()) {
+          if (glitter.kind === "lockbox") {
+            if (lbIdx >= GLITTER_POOL_SIZE) continue;
+            const bob = 6.5 + Math.sin(elapsed * 2.6 + lbIdx) * 2.0;
+            tempPos.set(glitter.x, bob, glitter.y);
+            tempEuler.set(0, elapsed * 0.9 + lbIdx, Math.sin(elapsed * 1.6 + lbIdx) * 0.14);
+            tempQuat.setFromEuler(tempEuler);
+            tempScale.set(1, 1, 1);
+            tempMatrix.compose(tempPos, tempQuat, tempScale);
+            lockboxMesh.setMatrixAt(lbIdx, tempMatrix);
+            lbIdx++;
+            continue;
+          }
+          if (gIdx >= GLITTER_POOL_SIZE) continue;
+          const bob = 4.5 + Math.sin(elapsed * 3.5 + gIdx) * 2.2;
+          const s = glitter.kind === "wreck" ? 1.35 : 0.95;
+          tempPos.set(glitter.x, bob, glitter.y);
+          tempEuler.set(0, elapsed * 1.8 + gIdx, Math.sin(elapsed * 2 + gIdx) * 0.25);
+          tempQuat.setFromEuler(tempEuler);
+          tempScale.set(s, s, s);
+          tempMatrix.compose(tempPos, tempQuat, tempScale);
+          glitterMesh.setMatrixAt(gIdx, tempMatrix);
+          gIdx++;
+        }
+      }
+      for (let i = gIdx; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
+      for (let i = lbIdx; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
+      glitterMesh.instanceMatrix.needsUpdate = true;
+      lockboxMesh.instanceMatrix.needsUpdate = true;
+
+      // Update projectiles
+      let projDirty = false;
+      for (let i = 0; i < PROJ_POOL_SIZE; i++) {
+        const p = projPool[i];
+        if (!p.active) continue;
+        p.age += delta;
+        projDirty = true;
+        if (p.age >= p.duration) {
+          p.active = false;
+          cannonballMesh.setMatrixAt(i, hiddenMatrix);
+          harpoonMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = p.age / p.duration;
+        const x = p.fromX + (p.toX - p.fromX) * t;
+        const z = p.fromZ + (p.toZ - p.fromZ) * t;
+        const arc = p.kind === "cannon" ? Math.sin(t * Math.PI) * 52 : Math.sin(t * Math.PI) * 14;
+        const y = 12 + arc;
+        const yaw = Math.atan2(p.toX - p.fromX, p.toZ - p.fromZ);
+        tempPos.set(x, y, z);
+        tempEuler.set(0, yaw, 0);
+        tempQuat.setFromEuler(tempEuler);
+        tempScale.set(1, 1, 1);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        if (p.kind === "cannon") {
+          cannonballMesh.setMatrixAt(i, tempMatrix);
+          harpoonMesh.setMatrixAt(i, hiddenMatrix);
+        } else {
+          harpoonMesh.setMatrixAt(i, tempMatrix);
+          cannonballMesh.setMatrixAt(i, hiddenMatrix);
+        }
+      }
+      if (projDirty) {
+        cannonballMesh.instanceMatrix.needsUpdate = true;
+        harpoonMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // Update splash bursts
+      let splashDirty = false;
+      for (let i = 0; i < SPLASH_POOL_SIZE; i++) {
+        const s = splashPool[i];
+        if (!s.active) continue;
+        s.age += delta;
+        splashDirty = true;
+        if (s.age >= s.duration) {
+          s.active = false;
+          splashMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = s.age / s.duration;
+        const scale = 0.6 + t * 2.8;
+        tempPos.set(s.x, 0.62, s.z);
+        tempQuat.identity();
+        tempScale.set(scale, 1, scale);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        splashMesh.setMatrixAt(i, tempMatrix);
+      }
+      if (splashDirty) splashMesh.instanceMatrix.needsUpdate = true;
+
+      // Update floating popups
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const pop = popups[i];
+        pop.age += delta;
+        if (pop.age >= pop.duration) {
+          scene.remove(pop.sprite);
+          pop.texture.dispose();
+          pop.material.dispose();
+          popups.splice(i, 1);
+          continue;
+        }
+        const t = pop.age / pop.duration;
+        pop.sprite.position.y = pop.startY + t * 34;
+        pop.material.opacity = Math.max(0, 1 - t * t);
+      }
+
+      // Update wake trail
+      let wakesDirty = false;
+      tempQuat.identity();
+      for (let i = 0; i < WAKE_POOL_SIZE; i++) {
+        const puff = wakePool[i];
+        if (!puff.active) continue;
+        puff.age += delta;
+        wakesDirty = true;
+        if (puff.age >= WAKE_LIFETIME) {
+          puff.active = false;
+          wakeMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = puff.age / WAKE_LIFETIME;
+        const scale = 0.65 + t * 1.6;
+        const fade = Math.max(0.01, (1 - t) * scale);
+        tempPos.set(puff.x, 0.3, puff.z);
+        tempScale.set(fade, 1, fade);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        wakeMesh.setMatrixAt(i, tempMatrix);
+      }
+      if (wakesDirty) wakeMesh.instanceMatrix.needsUpdate = true;
+
+      // Smooth zoom + camera follow
+      const targetZoom = targetZoomRef.current;
+      const zoomBlend = Math.min(1, delta * 9);
+      let projectionChanged = false;
+      if (Math.abs(camera.zoom - targetZoom) > 0.002) {
+        camera.zoom += (targetZoom - camera.zoom) * zoomBlend;
+        if (Math.abs(camera.zoom - targetZoom) <= 0.002) camera.zoom = targetZoom;
+        projectionChanged = true;
+      }
+
+      let desiredX = centerX;
+      let desiredZ = centerZ;
+      if (targetZoom > 1.02 && hasOwn) {
+        const visibleHalfW = baseHalfW / camera.zoom;
+        const visibleHalfZ = baseHalfH / camera.zoom / sinTheta;
+        const maxOffsetX = Math.max(0, SEA.width / 2 - visibleHalfW * 0.72);
+        const maxOffsetZ = Math.max(0, SEA.height / 2 - visibleHalfZ * 0.72);
+        desiredX = Math.max(centerX - maxOffsetX, Math.min(centerX + maxOffsetX, ownX));
+        desiredZ = Math.max(centerZ - maxOffsetZ, Math.min(centerZ + maxOffsetZ, ownZ));
+      }
+
+      const camBlend = Math.min(1, delta * 6);
+      focusX += (desiredX - focusX) * camBlend;
+      focusZ += (desiredZ - focusZ) * camBlend;
+      camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
+      camera.lookAt(focusX, 0, focusZ);
+      if (projectionChanged) camera.updateProjectionMatrix();
+
+      renderer.render(scene, camera);
+    });
+
+    setReady(true);
+
+    return () => {
+      active = false;
+      renderer.setAnimationLoop(null);
+      observer.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
+      renderer.domElement.removeEventListener("wheel", handleWheel);
+      for (const view of shipViews.values()) disposeView(view);
+      shipViews.clear();
+      for (const view of npcViews.values()) disposeView(view);
+      npcViews.clear();
+      for (const view of monsterViews.values()) disposeView(view);
+      monsterViews.clear();
+      for (const pop of popups) {
+        scene.remove(pop.sprite);
+        pop.texture.dispose();
+        pop.material.dispose();
+      }
+      popups.length = 0;
+      clearMapScenery();
+      registry.dispose();
+      for (const geo of sharedGeometries) geo.dispose();
+      for (const mat of sharedMaterials) mat.dispose();
+      for (const tex of sharedTextures) tex.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    };
+  }, [room, combatEvents, onMove, onSelectTarget]);
+
+  return (
+    <div
+      id="ocean-chart"
+      ref={host}
+      tabIndex={0}
+      role="application"
+      aria-label="Sea chart. Click water to sail or enemies to lock. Arrow keys steer. F fires cannons, H launches harpoons, R repairs hull, Escape clears target."
+      aria-describedby="chart-help"
+      onKeyDown={event => {
+        const gameRoom = room.current;
+        const ship = gameRoom?.state?.ships?.get(gameRoom.sessionId);
+        if (!ship) return;
+
+        if (event.key === "f" || event.key === "F") {
+          event.preventDefault();
+          onSetCombatMode(ship.combatMode === "cannon" ? "none" : "cannon");
+          return;
+        }
+        if (event.key === "h" || event.key === "H") {
+          event.preventDefault();
+          onSetCombatMode(ship.combatMode === "harpoon" ? "none" : "harpoon");
+          return;
+        }
+        if (event.key === "r" || event.key === "R") {
+          event.preventDefault();
+          onToggleRepair();
+          return;
+        }
+        if (event.key === "b" || event.key === "B") {
+          event.preventDefault();
+          onBoardTarget();
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onSelectTarget(null);
+          return;
+        }
+
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+          return;
+        }
+        event.preventDefault();
+        if (performance.now() - lastKey.current < 100) return;
+        lastKey.current = performance.now();
+        onMove({
+          x: Math.max(
+            SEA.radius,
+            Math.min(
+              SEA.width - SEA.radius,
+              ship.x + (event.key === "ArrowLeft" ? -100 : event.key === "ArrowRight" ? 100 : 0),
+            ),
+          ),
+          y: Math.max(
+            SEA.radius,
+            Math.min(
+              SEA.height - SEA.radius,
+              ship.y + (event.key === "ArrowUp" ? -100 : event.key === "ArrowDown" ? 100 : 0),
+            ),
+          ),
+        });
+      }}
+    >
+      <div
+        className="zoom-controls"
+        role="group"
+        aria-label="Camera zoom controls"
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          aria-label="Zoom out"
+          onClick={() => setZoom(targetZoomRef.current - ZOOM_STEP)}
+        >
+          −
+        </button>
+        <span id="zoom-level" aria-live="polite">
+          {zoomLabel}
+        </span>
+        <button
+          type="button"
+          aria-label="Zoom in"
+          onClick={() => setZoom(targetZoomRef.current + ZOOM_STEP)}
+        >
+          +
+        </button>
+        <button type="button" aria-label="Reset zoom to fit map" onClick={() => setZoom(MIN_ZOOM)}>
+          Fit
+        </button>
+      </div>
+      <p id="chart-help" className="chart-help">
+        {failed
+          ? "Sea chart unavailable. You can still sail using the coordinate controls."
+          : ready
+            ? "Click enemies to lock (F: Cannons · H: Harpoons · B: Board · R: Repair). Cross cyan Sea Gates to reach new sectors."
+            : "Preparing the sea chart…"}
+      </p>
+    </div>
+  );
+}

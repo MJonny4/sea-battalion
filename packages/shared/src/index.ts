@@ -1,0 +1,299 @@
+export const SEA = {
+  width: 1600,
+  height: 1000,
+  radius: 16,
+  speed: 150,
+  tickMs: 50,
+  patchMs: 100,
+  maximumStepMs: 100,
+  maxPlayers: 8,
+} as const;
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface MovingShip extends Point {
+  destinationX: number;
+  destinationY: number;
+}
+
+export interface IslandObstacle {
+  id: string;
+  name: string;
+  assetId: "town_haven";
+  x: number;
+  y: number;
+  collisionRadius: number;
+  safeZoneRadius: number;
+}
+
+export const MAP_1_1 = {
+  id: "1-1",
+  code: "1/1",
+  name: "Haven Reach",
+  width: SEA.width,
+  height: SEA.height,
+  islands: [
+    {
+      id: "port_alder",
+      name: "Port Alder",
+      assetId: "town_haven",
+      x: 320,
+      y: 280,
+      collisionRadius: 86,
+      safeZoneRadius: 260,
+    },
+  ] as readonly IslandObstacle[],
+} as const;
+
+export function captainName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return /^[\p{L}\p{M}\p{N} .'-]{2,20}$/u.test(name) ? name : null;
+}
+
+export function destination(value: unknown): Point | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  if (
+    Object.keys(input).length !== 2 ||
+    typeof input.x !== "number" ||
+    typeof input.y !== "number" ||
+    !Number.isFinite(input.x) ||
+    !Number.isFinite(input.y) ||
+    input.x < SEA.radius ||
+    input.x > SEA.width - SEA.radius ||
+    input.y < SEA.radius ||
+    input.y > SEA.height - SEA.radius
+  ) {
+    return null;
+  }
+  return { x: input.x, y: input.y };
+}
+
+export function isInsideIsland(
+  point: Point,
+  shipRadius = SEA.radius,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): boolean {
+  for (const island of islands) {
+    if (Math.hypot(point.x - island.x, point.y - island.y) < island.collisionRadius + shipRadius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveIslandCollision(
+  point: Point,
+  shipRadius = SEA.radius,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): Point {
+  let x = point.x;
+  let y = point.y;
+  for (const island of islands) {
+    const minDistance = island.collisionRadius + shipRadius;
+    const dx = x - island.x;
+    const dy = y - island.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < minDistance) {
+      if (dist === 0) {
+        x = island.x + minDistance;
+      } else {
+        x = island.x + (dx / dist) * minDistance;
+        y = island.y + (dy / dist) * minDistance;
+      }
+    }
+  }
+  return {
+    x: Math.max(SEA.radius, Math.min(SEA.width - SEA.radius, x)),
+    y: Math.max(SEA.radius, Math.min(SEA.height - SEA.radius, y)),
+  };
+}
+
+export function safeHarborAt(
+  point: Point,
+  islands: readonly IslandObstacle[] = MAP_1_1.islands,
+): IslandObstacle | null {
+  for (const island of islands) {
+    if (Math.hypot(point.x - island.x, point.y - island.y) <= island.safeZoneRadius) {
+      return island;
+    }
+  }
+  return null;
+}
+
+export function stepMovement(
+  ship: MovingShip,
+  elapsedMs: number,
+  islands: readonly IslandObstacle[] = [],
+  speedOverride?: number,
+): void {
+  const dx = ship.destinationX - ship.x;
+  const dy = ship.destinationY - ship.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance === 0) return;
+
+  const speed = speedOverride ?? SEA.speed;
+  const step = speed * Math.max(0, Math.min(elapsedMs, SEA.maximumStepMs)) / 1000;
+  if (distance <= step) {
+    ship.x = ship.destinationX;
+    ship.y = ship.destinationY;
+  } else {
+    ship.x += (dx / distance) * step;
+    ship.y += (dy / distance) * step;
+  }
+
+  if (islands.length > 0) {
+    const rawX = ship.x;
+    const rawY = ship.y;
+    const resolved = resolveIslandCollision({ x: ship.x, y: ship.y }, SEA.radius, islands);
+    ship.x = resolved.x;
+    ship.y = resolved.y;
+
+    // If the ship collided with an island that also contains its destination, stop cleanly at the shoreline
+    const pushed = Math.hypot(ship.x - rawX, ship.y - rawY) > 0.001;
+    if (pushed && isInsideIsland({ x: ship.destinationX, y: ship.destinationY }, SEA.radius, islands)) {
+      ship.destinationX = ship.x;
+      ship.destinationY = ship.y;
+    }
+  }
+}
+
+export { Ship, NpcShip, SeaMonster, Glitter, SeaState } from "./state.js";
+export {
+  COMBAT,
+  NPC_ARCHETYPES,
+  MONSTER_ARCHETYPES,
+  formatTargetId,
+  parseTargetId,
+  validateSelectTarget,
+  validateCombatMode,
+  validateRepairToggle,
+  validateUsePortal,
+  validateBoardCommand,
+  isPointInSafeHarbor,
+  canAttackTarget,
+  canBoardTarget,
+  computeDamage,
+  safeHarborRespawnPoint,
+  type TargetKind,
+  type CombatMode,
+  type NpcArchetypeId,
+  type MonsterArchetypeId,
+  type NpcArchetype,
+  type MonsterArchetype,
+  type ParsedTargetId,
+  type AttackBlockReason,
+  type BoardBlockReason,
+  type PortalTransferEvent,
+  type CombatEvent,
+} from "./combat.js";
+export {
+  MAPS,
+  MAP_IDS,
+  isValidMapId,
+  roomNameForMap,
+  arrivalPointForMap,
+  type MapId,
+  type PvpMode,
+  type MapPortal,
+  type TerritoryOutpost,
+  type EventBossSpawn,
+  type MapNpcSpawn,
+  type MapMonsterSpawn,
+  type SeaMapDefinition,
+} from "./maps.js";
+export {
+  SHIP_HULLS,
+  CANNON_CATALOG,
+  AMMO_CATALOG,
+  SALVAGE_KEY,
+  CREW_CATALOG,
+  MARINE_BUNDLE,
+  EQUIPMENT_CATALOG,
+  STARTER_OWNED_EQUIPMENT,
+  STARTER_EQUIPMENT,
+  RANKS,
+  QUEST_CATALOG,
+  rankTitle,
+  computeShipStats,
+  isQuestComplete,
+  validateUsername,
+  validatePassword,
+  validateAmmoSelection,
+  type ShipHullId,
+  type CannonId,
+  type AmmoTypeId,
+  type LimitedAmmoId,
+  type QuestId,
+  type CrewSpecialistId,
+  type EquipmentSlot,
+  type EquipmentId,
+  type ShipHullSpec,
+  type CannonSpec,
+  type AmmoSpec,
+  type CrewSpecialistSpec,
+  type EquipmentSpec,
+  type EquippedGear,
+  type RankSpec,
+  type QuestRequirement,
+  type QuestSpec,
+  type QuestProgress,
+  type CaptainProfile,
+  type ComputedShipStats,
+} from "./catalog.js";
+export {
+  SOCIAL,
+  EVENT_BOSS,
+  GUILD_DOCTRINE_TIERS,
+  validateChatMessage,
+  validateGuildCreate,
+  validateGuildDonate,
+  validatePrivateMessage,
+  type ChatChannel,
+  type ChatMessage,
+  type LogbookCategory,
+  type LogbookEntry,
+  type PrivateMessage,
+  type GuildMemberSummary,
+  type GuildInfo,
+  type GuildListItem,
+  type TerritoryInfo,
+  type LeaderboardCaptain,
+  type LeaderboardGuild,
+  type LeaderboardSnapshot,
+  type SectorAnnouncement,
+} from "./social.js";
+export {
+  ACHIEVEMENT_CATALOG,
+  ACHIEVEMENT_IDS,
+  evaluateAchievements,
+  type AchievementId,
+  type AchievementSpec,
+  type AchievementStatus,
+} from "./achievements.js";
+export interface CommandError {
+  code:
+    | "INVALID_DESTINATION"
+    | "INVALID_TARGET"
+    | "INVALID_COMBAT_MODE"
+    | "INVALID_REPAIR"
+    | "INVALID_AMMO"
+    | "INVALID_PORTAL"
+    | "INVALID_CHAT"
+    | "CHAT_COOLDOWN"
+    | "NO_AMMO"
+    | "NEED_KEY"
+    | "SAFE_HARBOR"
+    | "PVP_PROTECTED"
+    | "WRONG_WEAPON"
+    | "COMBAT_COOLDOWN"
+    | "FULL_HP"
+    | "NEED_MARINES"
+    | "TARGET_TOO_STRONG"
+    | "OUT_OF_RANGE";
+  message: string;
+}

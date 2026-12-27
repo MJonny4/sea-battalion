@@ -77,6 +77,8 @@ test("keeps launch explicit, loads 3D models, supports zoom/minimap and every sh
 
   await expect.poll(() => modelStatuses.get("/models/ship_cutter.glb")).toBe(200);
   await expect.poll(() => modelStatuses.get("/models/town_haven.glb")).toBe(200);
+  await expect.poll(() => modelStatuses.get("/models/npc_raider.glb")).toBe(200);
+  await expect.poll(() => modelStatuses.get("/models/monster_serpent.glb")).toBe(200);
 
   // Allow GLB meshes to swap in before screenshots
   await page.waitForTimeout(350);
@@ -126,6 +128,54 @@ test("keeps launch explicit, loads 3D models, supports zoom/minimap and every sh
       Number(await page.locator('#fleet li[data-name="Cartographer"]').getAttribute("data-y")),
     )
     .toBeGreaterThan(500);
+  await page.getByRole("button", { name: "Leave sea", exact: true }).click();
+  expect(errors).toEqual([]);
+});
+
+test("engages an NPC ship in open sea, damages and sinks it for Gold and XP", async ({ page }) => {
+  test.setTimeout(35_000);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(message.text());
+  });
+
+  await join(page, "Privateer");
+  await expect(page.locator('#contacts-list li[data-target-id="npc:npc_skiff_1"]')).toBeVisible();
+
+  // Sail into open sea close to Reef Skiff
+  await page.getByLabel("Destination X", { exact: true }).fill("720");
+  await page.getByLabel("Destination Y", { exact: true }).fill("340");
+  await page.getByRole("button", { name: "Sail to coordinates", exact: true }).click();
+
+  await expect
+    .poll(async () => ((await page.locator("#zone-status").textContent()) ?? "").includes("Open Sea"), {
+      timeout: 8000,
+    })
+    .toBe(true);
+
+  await page.getByRole("button", { name: "Lock Reef Skiff", exact: true }).first().click();
+  await expect(page.locator("#locked-target-name")).toHaveText("Reef Skiff");
+
+  await expect
+    .poll(async () => ((await page.locator("#target-status").textContent()) ?? "").includes("In range"), {
+      timeout: 8000,
+    })
+    .toBe(true);
+
+  await page.getByRole("button", { name: "Fire Cannons", exact: true }).click();
+  await page.waitForTimeout(2100);
+  await page.screenshot({ path: "test-results/sea-m2-combat.png", fullPage: true });
+
+  await expect
+    .poll(async () => Number((await page.locator("#own-kills").textContent()) ?? "0"), {
+      timeout: 14_000,
+    })
+    .toBeGreaterThanOrEqual(1);
+
+  const lootText = (await page.locator("#own-loot").textContent()) ?? "";
+  expect(lootText).toMatch(/[3-9]\d+g|1\d+g/);
+
   await page.getByRole("button", { name: "Leave sea", exact: true }).click();
   expect(errors).toEqual([]);
 });

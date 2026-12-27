@@ -8,13 +8,21 @@ export interface MinimapCaptain extends Point {
   destinationY: number;
 }
 
+export interface MinimapContact extends Point {
+  id: string;
+  kind: "npc" | "monster" | "glitter";
+  aggressive?: boolean;
+}
+
 export function Minimap({
   captains,
+  contacts = [],
   ownId,
   disabled,
   onMove,
 }: {
   captains: MinimapCaptain[];
+  contacts?: MinimapContact[];
   ownId: string | undefined;
   disabled: boolean;
   onMove: (point: Point) => void;
@@ -103,6 +111,44 @@ export function Minimap({
             strokeDasharray="24 18"
           />
         )}
+        {contacts.map(contact => {
+          if (contact.kind === "glitter") {
+            return (
+              <circle
+                key={contact.id}
+                cx={contact.x}
+                cy={contact.y}
+                r={16}
+                fill="#f6d57c"
+                stroke="#403024"
+                strokeWidth={5}
+              />
+            );
+          }
+          if (contact.kind === "monster") {
+            const s = 28;
+            return (
+              <polygon
+                key={contact.id}
+                points={`${contact.x},${contact.y - s} ${contact.x + s},${contact.y} ${contact.x},${contact.y + s} ${contact.x - s},${contact.y}`}
+                fill="#48c48c"
+                stroke="#0f292e"
+                strokeWidth={8}
+              />
+            );
+          }
+          return (
+            <circle
+              key={contact.id}
+              cx={contact.x}
+              cy={contact.y}
+              r={contact.aggressive ? 26 : 22}
+              fill={contact.aggressive ? "#dc4b3c" : "#e39c46"}
+              stroke="#0f292e"
+              strokeWidth={8}
+            />
+          );
+        })}
         {captains.map(captain => {
           const isOwn = captain.id === ownId;
           return (

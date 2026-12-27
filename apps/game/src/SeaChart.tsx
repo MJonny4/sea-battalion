@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
-import { MAP_1_1, SEA, destination, type Point } from "@seebataillon/shared";
+import {
+  COMBAT,
+  MAP_1_1,
+  SEA,
+  destination,
+  formatTargetId,
+  parseTargetId,
+  type CombatEvent,
+  type CombatMode,
+  type Point,
+} from "@seebataillon/shared";
 import { ModelRegistry } from "./assets/modelLoader";
 import type { GameRoom } from "./App";
 
@@ -9,6 +19,9 @@ const MAX_ZOOM = 3.2;
 const ZOOM_STEP = 0.4;
 const WAKE_POOL_SIZE = 160;
 const WAKE_LIFETIME = 1.4;
+const GLITTER_POOL_SIZE = 48;
+const PROJ_POOL_SIZE = 32;
+const SPLASH_POOL_SIZE = 32;
 
 interface ShipView {
   root: THREE.Group;
@@ -23,6 +36,42 @@ interface ShipView {
   phase: number;
   yaw: number;
   wakeTimer: number;
+  lastHp: number;
+  lastMaxHp: number;
+  name: string;
+}
+
+interface NpcView {
+  root: THREE.Group;
+  hull: THREE.Group;
+  hostileRing: THREE.Mesh | null;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  modelMaterials: THREE.Material[];
+  usingGlb: boolean;
+  tier: number;
+  name: string;
+  phase: number;
+  yaw: number;
+  wakeTimer: number;
+  lastHp: number;
+  lastMaxHp: number;
+}
+
+interface MonsterView {
+  root: THREE.Group;
+  body: THREE.Group;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  modelMaterials: THREE.Material[];
+  usingGlb: boolean;
+  name: string;
+  phase: number;
+  yaw: number;
+  lastHp: number;
+  lastMaxHp: number;
 }
 
 interface WakePuff {
@@ -30,6 +79,35 @@ interface WakePuff {
   x: number;
   z: number;
   age: number;
+}
+
+interface ProjectileState {
+  active: boolean;
+  kind: "cannon" | "harpoon";
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  age: number;
+  duration: number;
+}
+
+interface SplashState {
+  active: boolean;
+  x: number;
+  z: number;
+  age: number;
+  duration: number;
+  color: "hit" | "loot";
+}
+
+interface FloatingPopup {
+  sprite: THREE.Sprite;
+  texture: THREE.CanvasTexture;
+  material: THREE.SpriteMaterial;
+  age: number;
+  duration: number;
+  startY: number;
 }
 
 function createWaterTextures(): {
@@ -115,34 +193,97 @@ function createWaterTextures(): {
 
 function createLabelTexture(
   text: string,
-  style: "own" | "other" | "harbor",
+  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "monster",
+  hpRatio?: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
-  const font = style === "harbor" ? "700 22px Cinzel, Georgia, serif" : "600 22px 'Public Sans', sans-serif";
+  const font =
+    style === "harbor"
+      ? "700 22px Cinzel, Georgia, serif"
+      : "600 20px 'Public Sans', sans-serif";
   ctx.font = font;
-  const padX = 16;
+  const padX = 14;
   const textWidth = Math.ceil(ctx.measureText(text).width);
-  canvas.width = Math.max(96, textWidth + padX * 2);
-  canvas.height = 40;
+  const hasBar = typeof hpRatio === "number";
+  canvas.width = Math.max(108, textWidth + padX * 2);
+  canvas.height = hasBar ? 48 : 40;
 
   ctx.fillStyle =
     style === "own"
-      ? "rgba(64, 48, 36, 0.90)"
+      ? "rgba(64, 48, 36, 0.92)"
       : style === "harbor"
-        ? "rgba(38, 31, 22, 0.88)"
-        : "rgba(18, 49, 55, 0.84)";
+        ? "rgba(38, 31, 22, 0.90)"
+        : style === "npc_aggro"
+          ? "rgba(68, 22, 18, 0.90)"
+          : style === "npc"
+            ? "rgba(56, 36, 20, 0.88)"
+            : style === "monster"
+              ? "rgba(12, 48, 38, 0.90)"
+              : "rgba(18, 49, 55, 0.86)";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = style === "own" || style === "harbor" ? "#d8b46f" : "#8eb5b0";
+
+  ctx.strokeStyle =
+    style === "own" || style === "harbor"
+      ? "#d8b46f"
+      : style === "npc_aggro"
+        ? "#e06452"
+        : style === "npc"
+          ? "#e39c46"
+          : style === "monster"
+            ? "#55d39b"
+            : "#8eb5b0";
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
 
   ctx.font = font;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = style === "own" || style === "harbor" ? "#f7de9e" : "#eef5f2";
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1);
+  ctx.fillStyle =
+    style === "own" || style === "harbor"
+      ? "#f7de9e"
+      : style === "monster"
+        ? "#c9f7e1"
+        : "#eef5f2";
+  ctx.fillText(text, canvas.width / 2, hasBar ? 18 : 21);
 
+  if (hasBar) {
+    const ratio = Math.max(0, Math.min(1, hpRatio));
+    const bx = 10;
+    const bw = canvas.width - 20;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.fillRect(bx, 33, bw, 8);
+    ctx.fillStyle =
+      style === "own"
+        ? "#6fd47b"
+        : style === "monster"
+          ? "#48c48c"
+          : style === "npc_aggro"
+            ? "#dc4b3c"
+            : "#e39c46";
+    ctx.fillRect(bx, 33, Math.round(bw * ratio), 8);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createPopupTexture(text: string, color: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d")!;
+  ctx.font = "700 28px 'Public Sans', sans-serif";
+  const w = Math.max(72, Math.ceil(ctx.measureText(text).width) + 20);
+  canvas.width = w;
+  canvas.height = 42;
+  ctx.font = "700 28px 'Public Sans', sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "rgba(12, 18, 22, 0.9)";
+  ctx.strokeText(text, w / 2, 22);
+  ctx.fillStyle = color;
+  ctx.fillText(text, w / 2, 22);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -161,10 +302,18 @@ function clampZoom(value: number): number {
 
 export function SeaChart({
   room,
+  combatEvents,
   onMove,
+  onSelectTarget,
+  onSetCombatMode,
+  onToggleRepair,
 }: {
   room: RefObject<GameRoom | null>;
+  combatEvents: RefObject<CombatEvent[]>;
   onMove: (point: Point) => void;
+  onSelectTarget: (targetId: string | null) => void;
+  onSetCombatMode: (mode: CombatMode) => void;
+  onToggleRepair: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const lastKey = useRef(0);
@@ -215,8 +364,7 @@ export function SeaChart({
     camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
     camera.lookAt(focusX, 0, focusZ);
 
-    // Balanced daylight for 3D hulls, cream sails, and Port Alder stone/terracotta
-    const hemiLight = new THREE.HemisphereLight(0xd9eff6, 0x164149, 1.35);
+    const hemiLight = new THREE.HemisphereLight(0xd9eff6, 0x164149, 1.38);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight(0xfff1d2, 1.55);
@@ -228,7 +376,7 @@ export function SeaChart({
     const sharedMaterials: THREE.Material[] = [];
     const sharedTextures: THREE.Texture[] = [];
 
-    // Outer abyss plane underneath the playable sea table
+    // Outer abyss plane
     const abyssGeo = new THREE.PlaneGeometry(SEA.width * 2.6, SEA.height * 2.6);
     abyssGeo.rotateX(-Math.PI / 2);
     const abyssMat = new THREE.MeshBasicMaterial({ color: 0x0b252b });
@@ -257,7 +405,7 @@ export function SeaChart({
     sharedGeometries.push(oceanGeo);
     sharedMaterials.push(oceanMat);
 
-    // Coordinate sector grid (every 200 units)
+    // Sector grid lines (every 200 units)
     const gridPoints: number[] = [];
     for (let x = 200; x < SEA.width; x += 200) {
       gridPoints.push(x, 0.25, 0, x, 0.25, SEA.height);
@@ -276,7 +424,7 @@ export function SeaChart({
     sharedGeometries.push(gridGeo);
     sharedMaterials.push(gridMat);
 
-    // Brass outer boundary matching SEA.width × SEA.height
+    // Brass outer boundary
     const borderPoints = [
       new THREE.Vector3(0, 0.4, 0),
       new THREE.Vector3(SEA.width, 0.4, 0),
@@ -305,7 +453,7 @@ export function SeaChart({
     sharedGeometries.push(markerGeo);
     sharedMaterials.push(markerMat);
 
-    // Own-ship selection halo ring
+    // Selection & weapon rings
     const ownRingGeo = new THREE.RingGeometry(23, 27, 32);
     ownRingGeo.rotateX(-Math.PI / 2);
     const ownRingMat = new THREE.MeshBasicMaterial({
@@ -314,10 +462,54 @@ export function SeaChart({
       opacity: 0.65,
       side: THREE.DoubleSide,
     });
-    sharedGeometries.push(ownRingGeo);
-    sharedMaterials.push(ownRingMat);
+    const aggroRingGeo = new THREE.RingGeometry(22, 26, 32);
+    aggroRingGeo.rotateX(-Math.PI / 2);
+    const aggroRingMat = new THREE.MeshBasicMaterial({
+      color: 0xdc4b3c,
+      transparent: true,
+      opacity: 0.6,
+      side: THREE.DoubleSide,
+    });
+    const passiveNpcRingMat = new THREE.MeshBasicMaterial({
+      color: 0xe39c46,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const targetLockGeo = new THREE.RingGeometry(28, 34, 32);
+    targetLockGeo.rotateX(-Math.PI / 2);
+    const targetLockMat = new THREE.MeshBasicMaterial({
+      color: 0xff6f4c,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    });
+    const targetLockRing = new THREE.Mesh(targetLockGeo, targetLockMat);
+    targetLockRing.visible = false;
+    scene.add(targetLockRing);
 
-    // Wake trail InstancedMesh pool
+    const rangeRingGeo = new THREE.RingGeometry(0.985, 1, 64);
+    rangeRingGeo.rotateX(-Math.PI / 2);
+    const rangeRingMat = new THREE.MeshBasicMaterial({
+      color: 0xd8b46f,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+    });
+    const rangeRing = new THREE.Mesh(rangeRingGeo, rangeRingMat);
+    rangeRing.visible = false;
+    scene.add(rangeRing);
+
+    sharedGeometries.push(ownRingGeo, aggroRingGeo, targetLockGeo, rangeRingGeo);
+    sharedMaterials.push(
+      ownRingMat,
+      aggroRingMat,
+      passiveNpcRingMat,
+      targetLockMat,
+      rangeRingMat,
+    );
+
+    // Wake foam trail InstancedMesh pool
     const wakeGeo = new THREE.CircleGeometry(7, 12);
     wakeGeo.rotateX(-Math.PI / 2);
     const wakeMat = new THREE.MeshBasicMaterial({
@@ -339,11 +531,98 @@ export function SeaChart({
     sharedGeometries.push(wakeGeo);
     sharedMaterials.push(wakeMat);
 
+    // Glitters InstancedMesh pool (sparkling golden chests/crates)
+    const glitterGeo = new THREE.OctahedronGeometry(7.5, 0);
+    const glitterMat = new THREE.MeshStandardMaterial({
+      color: 0xf7d469,
+      emissive: 0x996914,
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+    const glitterMesh = new THREE.InstancedMesh(glitterGeo, glitterMat, GLITTER_POOL_SIZE);
+    glitterMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
+    glitterMesh.instanceMatrix.needsUpdate = true;
+    scene.add(glitterMesh);
+    sharedGeometries.push(glitterGeo);
+    sharedMaterials.push(glitterMat);
+
+    // Cannonball & Harpoon InstancedMesh pools
+    const cannonballGeo = new THREE.SphereGeometry(3.4, 8, 8);
+    const cannonballMat = new THREE.MeshStandardMaterial({
+      color: 0x22201f,
+      emissive: 0xc25b1a,
+      emissiveIntensity: 0.65,
+      roughness: 0.4,
+    });
+    const cannonballMesh = new THREE.InstancedMesh(cannonballGeo, cannonballMat, PROJ_POOL_SIZE);
+    cannonballMesh.frustumCulled = false;
+
+    const harpoonGeo = new THREE.ConeGeometry(2.2, 16, 6);
+    harpoonGeo.rotateX(Math.PI / 2);
+    const harpoonMat = new THREE.MeshStandardMaterial({
+      color: 0x72f0c3,
+      emissive: 0x1c7d5e,
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+    });
+    const harpoonMesh = new THREE.InstancedMesh(harpoonGeo, harpoonMat, PROJ_POOL_SIZE);
+    harpoonMesh.frustumCulled = false;
+
+    const projPool: ProjectileState[] = [];
+    for (let i = 0; i < PROJ_POOL_SIZE; i++) {
+      projPool.push({
+        active: false,
+        kind: "cannon",
+        fromX: 0,
+        fromZ: 0,
+        toX: 0,
+        toZ: 0,
+        age: 0,
+        duration: 0.45,
+      });
+      cannonballMesh.setMatrixAt(i, hiddenMatrix);
+      harpoonMesh.setMatrixAt(i, hiddenMatrix);
+    }
+    cannonballMesh.instanceMatrix.needsUpdate = true;
+    harpoonMesh.instanceMatrix.needsUpdate = true;
+    scene.add(cannonballMesh, harpoonMesh);
+    sharedGeometries.push(cannonballGeo, harpoonGeo);
+    sharedMaterials.push(cannonballMat, harpoonMat);
+
+    // Hit / Splash expanding ring bursts InstancedMesh pool
+    const splashGeo = new THREE.RingGeometry(8, 12, 20);
+    splashGeo.rotateX(-Math.PI / 2);
+    const splashMat = new THREE.MeshBasicMaterial({
+      color: 0xf7dca0,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const splashMesh = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_POOL_SIZE);
+    splashMesh.frustumCulled = false;
+    const splashPool: SplashState[] = [];
+    for (let i = 0; i < SPLASH_POOL_SIZE; i++) {
+      splashPool.push({ active: false, x: 0, z: 0, age: 0, duration: 0.5, color: "hit" });
+      splashMesh.setMatrixAt(i, hiddenMatrix);
+    }
+    splashMesh.instanceMatrix.needsUpdate = true;
+    scene.add(splashMesh);
+    sharedGeometries.push(splashGeo);
+    sharedMaterials.push(splashMat);
+
     let wakeCursor = 0;
+    let projCursor = 0;
+    let splashCursor = 0;
     const tempMatrix = new THREE.Matrix4();
     const tempPos = new THREE.Vector3();
     const tempQuat = new THREE.Quaternion();
+    const tempEuler = new THREE.Euler();
     const tempScale = new THREE.Vector3();
+
+    const popups: FloatingPopup[] = [];
 
     function spawnWake(x: number, z: number) {
       const puff = wakePool[wakeCursor];
@@ -352,6 +631,60 @@ export function SeaChart({
       puff.x = x;
       puff.z = z;
       puff.age = 0;
+    }
+
+    function spawnProjectile(
+      kind: "cannon" | "harpoon",
+      fromX: number,
+      fromZ: number,
+      toX: number,
+      toZ: number,
+    ) {
+      const p = projPool[projCursor];
+      projCursor = (projCursor + 1) % PROJ_POOL_SIZE;
+      p.active = true;
+      p.kind = kind;
+      p.fromX = fromX;
+      p.fromZ = fromZ;
+      p.toX = toX;
+      p.toZ = toZ;
+      p.age = 0;
+      const dist = Math.hypot(toX - fromX, toZ - fromZ);
+      p.duration = kind === "harpoon" ? Math.max(0.18, dist / 650) : Math.max(0.24, dist / 460);
+    }
+
+    function spawnSplash(x: number, z: number, color: "hit" | "loot") {
+      const s = splashPool[splashCursor];
+      splashCursor = (splashCursor + 1) % SPLASH_POOL_SIZE;
+      s.active = true;
+      s.x = x;
+      s.z = z;
+      s.age = 0;
+      s.duration = color === "loot" ? 0.65 : 0.45;
+      s.color = color;
+    }
+
+    function spawnPopup(x: number, z: number, text: string, color: string, startY = 58) {
+      if (popups.length >= 24) {
+        const oldest = popups.shift()!;
+        scene.remove(oldest.sprite);
+        oldest.texture.dispose();
+        oldest.material.dispose();
+      }
+      const texture = createPopupTexture(text, color);
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        depthTest: false,
+        transparent: true,
+      });
+      const sprite = new THREE.Sprite(material);
+      const img = texture.image as HTMLCanvasElement;
+      const h = 24;
+      sprite.scale.set((img.width / img.height) * h, h, 1);
+      sprite.position.set(x, startY, z);
+      sprite.renderOrder = 20;
+      scene.add(sprite);
+      popups.push({ sprite, texture, material, age: 0, duration: 1.15, startY });
     }
 
     // Islands / Harbor Towns (Port Alder on Map 1/1)
@@ -365,7 +698,6 @@ export function SeaChart({
       const root = new THREE.Group();
       root.position.set(island.x, 0, island.y);
 
-      // Safe-harbor ring
       const safeGeo = new THREE.RingGeometry(
         island.safeZoneRadius - 4,
         island.safeZoneRadius,
@@ -384,8 +716,11 @@ export function SeaChart({
       sharedGeometries.push(safeGeo);
       sharedMaterials.push(safeMat);
 
-      // Shore collision outline subtly framing the pier/island boundary
-      const shoreGeo = new THREE.RingGeometry(island.collisionRadius - 2, island.collisionRadius + 1, 48);
+      const shoreGeo = new THREE.RingGeometry(
+        island.collisionRadius - 2,
+        island.collisionRadius + 1,
+        48,
+      );
       shoreGeo.rotateX(-Math.PI / 2);
       const shoreMat = new THREE.MeshBasicMaterial({
         color: 0xcfe8e4,
@@ -419,7 +754,7 @@ export function SeaChart({
       islandGroups.set(island.id, { root, fallback });
     }
 
-    // Fallback blockout ship geometries (used briefly while ship_cutter.glb loads)
+    // Fallback blockout geometries
     const hullShape = new THREE.Shape();
     hullShape.moveTo(0, 20);
     hullShape.quadraticCurveTo(9, 8, 8.5, -14);
@@ -446,35 +781,64 @@ export function SeaChart({
     shadowGeo.rotateX(-Math.PI / 2);
     shadowGeo.scale(0.85, 1, 1.25);
 
+    const serpentFallbackGeo = new THREE.TorusKnotGeometry(9, 2.8, 32, 6, 2, 3);
+    serpentFallbackGeo.translate(0, 8, 0);
+
     const ownHullMat = new THREE.MeshStandardMaterial({ color: 0x8f6232, roughness: 0.72 });
     const otherHullMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.78 });
+    const npcHullMat = new THREE.MeshStandardMaterial({ color: 0x2e2119, roughness: 0.8 });
     const deckMat = new THREE.MeshStandardMaterial({ color: 0xb99260, roughness: 0.85 });
     const ownSailMat = new THREE.MeshStandardMaterial({ color: 0xf7e6be, roughness: 0.68 });
     const otherSailMat = new THREE.MeshStandardMaterial({ color: 0xd6e6e1, roughness: 0.74 });
+    const npcSailMat = new THREE.MeshStandardMaterial({ color: 0x5d2520, roughness: 0.76 });
+    const serpentFallbackMat = new THREE.MeshStandardMaterial({ color: 0x1e6b43, roughness: 0.45 });
     const shadowMat = new THREE.MeshBasicMaterial({
       color: 0x071a20,
       transparent: true,
       opacity: 0.34,
     });
 
-    sharedGeometries.push(hullGeo, deckGeo, mastGeo, sailGeo, shadowGeo);
-    sharedMaterials.push(ownHullMat, otherHullMat, deckMat, ownSailMat, otherSailMat, shadowMat);
+    sharedGeometries.push(hullGeo, deckGeo, mastGeo, sailGeo, shadowGeo, serpentFallbackGeo);
+    sharedMaterials.push(
+      ownHullMat,
+      otherHullMat,
+      npcHullMat,
+      deckMat,
+      ownSailMat,
+      otherSailMat,
+      npcSailMat,
+      serpentFallbackMat,
+      shadowMat,
+    );
 
-    function createBlockoutHull(own: boolean): THREE.Group {
+    function createBlockoutHull(variant: "own" | "other" | "npc"): THREE.Group {
       const hull = new THREE.Group();
       hull.scale.setScalar(1.25);
       hull.add(
-        new THREE.Mesh(hullGeo, own ? ownHullMat : otherHullMat),
+        new THREE.Mesh(
+          hullGeo,
+          variant === "own" ? ownHullMat : variant === "npc" ? npcHullMat : otherHullMat,
+        ),
         new THREE.Mesh(deckGeo, deckMat),
         new THREE.Mesh(mastGeo, deckMat),
-        new THREE.Mesh(sailGeo, own ? ownSailMat : otherSailMat),
+        new THREE.Mesh(
+          sailGeo,
+          variant === "own" ? ownSailMat : variant === "npc" ? npcSailMat : otherSailMat,
+        ),
       );
       return hull;
     }
 
+    function applyLabelScale(label: THREE.Sprite, texture: THREE.CanvasTexture, height = 28) {
+      const img = texture.image as HTMLCanvasElement;
+      label.scale.set((img.width / img.height) * height, height, 1);
+    }
+
     const registry = new ModelRegistry();
-    const views = new Map<string, ShipView>();
-    let shipCounter = 0;
+    const shipViews = new Map<string, ShipView>();
+    const npcViews = new Map<string, NpcView>();
+    const monsterViews = new Map<string, MonsterView>();
+    let entityCounter = 0;
     let active = true;
 
     function attachShipModel(view: ShipView, prototype: THREE.Group) {
@@ -488,7 +852,36 @@ export function SeaChart({
       view.root.add(view.hull);
     }
 
-    function createShipView(name: string, own: boolean, x: number, z: number): ShipView {
+    function attachNpcModel(view: NpcView, prototype: THREE.Group) {
+      const { group, ownedMaterials } = registry.cloneNpcAsset(prototype, view.tier);
+      view.root.remove(view.hull);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.hull = group;
+      view.hull.rotation.y = view.yaw;
+      view.modelMaterials = ownedMaterials;
+      view.usingGlb = true;
+      view.root.add(view.hull);
+    }
+
+    function attachMonsterModel(view: MonsterView, prototype: THREE.Group) {
+      const { group, ownedMaterials } = registry.cloneMonsterAsset(prototype);
+      view.root.remove(view.body);
+      for (const mat of view.modelMaterials) mat.dispose();
+      view.body = group;
+      view.body.rotation.y = view.yaw;
+      view.modelMaterials = ownedMaterials;
+      view.usingGlb = true;
+      view.root.add(view.body);
+    }
+
+    function createShipView(
+      name: string,
+      own: boolean,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): ShipView {
       const root = new THREE.Group();
       root.position.set(x, 0, z);
 
@@ -503,19 +896,18 @@ export function SeaChart({
         root.add(ownRing);
       }
 
-      const hull = createBlockoutHull(own);
+      const hull = createBlockoutHull(own ? "own" : "other");
       root.add(hull);
 
       const displayText = `${name}${own ? " · You" : ""}`;
-      const labelTexture = createLabelTexture(displayText, own ? "own" : "other");
-      const labelMaterial = new THREE.SpriteMaterial({
-        map: labelTexture,
-        depthTest: false,
-      });
+      const labelTexture = createLabelTexture(
+        displayText,
+        own ? "own" : "other",
+        maxHp > 0 ? hp / maxHp : 1,
+      );
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
-      const img = labelTexture.image as HTMLCanvasElement;
-      const labelHeight = 28;
-      label.scale.set((img.width / img.height) * labelHeight, labelHeight, 1);
+      applyLabelScale(label, labelTexture, 30);
       label.position.set(0, 62, 0);
       label.renderOrder = 10;
       root.add(label);
@@ -532,24 +924,142 @@ export function SeaChart({
         modelMaterials: [],
         usingGlb: false,
         own,
-        phase: shipCounter++ * 1.7,
+        phase: entityCounter++ * 1.7,
         yaw: Math.PI / 2,
         wakeTimer: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+        name,
       };
-
       const cachedShip = registry.getCached("ship_cutter");
       if (cachedShip) attachShipModel(view, cachedShip);
       return view;
     }
 
-    function disposeShipView(view: ShipView) {
+    function createNpcView(
+      name: string,
+      tier: number,
+      aggressive: boolean,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): NpcView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.2;
+      root.add(shadow);
+
+      const hostileRing = new THREE.Mesh(
+        aggroRingGeo,
+        aggressive ? aggroRingMat : passiveNpcRingMat,
+      );
+      hostileRing.position.y = 0.4;
+      root.add(hostileRing);
+
+      const hull = createBlockoutHull("npc");
+      root.add(hull);
+
+      const labelTexture = createLabelTexture(
+        name,
+        aggressive ? "npc_aggro" : "npc",
+        maxHp > 0 ? hp / maxHp : 1,
+      );
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, 28);
+      label.position.set(0, 58, 0);
+      label.renderOrder = 10;
+      root.add(label);
+
+      scene.add(root);
+
+      const view: NpcView = {
+        root,
+        hull,
+        hostileRing,
+        label,
+        labelTexture,
+        labelMaterial,
+        modelMaterials: [],
+        usingGlb: false,
+        tier,
+        name,
+        phase: entityCounter++ * 1.3,
+        yaw: Math.PI / 2,
+        wakeTimer: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+      };
+      const cached = registry.getCached("npc_raider");
+      if (cached) attachNpcModel(view, cached);
+      return view;
+    }
+
+    function createMonsterView(
+      name: string,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): MonsterView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+
+      const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+      shadow.position.y = 0.2;
+      root.add(shadow);
+
+      const body = new THREE.Group();
+      body.add(new THREE.Mesh(serpentFallbackGeo, serpentFallbackMat));
+      root.add(body);
+
+      const labelTexture = createLabelTexture(name, "monster", maxHp > 0 ? hp / maxHp : 1);
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, 28);
+      label.position.set(0, 48, 0);
+      label.renderOrder = 10;
+      root.add(label);
+
+      scene.add(root);
+
+      const view: MonsterView = {
+        root,
+        body,
+        label,
+        labelTexture,
+        labelMaterial,
+        modelMaterials: [],
+        usingGlb: false,
+        name,
+        phase: entityCounter++ * 2.1,
+        yaw: 0,
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+      };
+      const cached = registry.getCached("monster_serpent");
+      if (cached) attachMonsterModel(view, cached);
+      return view;
+    }
+
+    function disposeView<
+      T extends {
+        root: THREE.Group;
+        modelMaterials: THREE.Material[];
+        labelTexture: THREE.CanvasTexture;
+        labelMaterial: THREE.SpriteMaterial;
+      },
+    >(view: T) {
       scene.remove(view.root);
       for (const mat of view.modelMaterials) mat.dispose();
       view.labelTexture.dispose();
       view.labelMaterial.dispose();
     }
 
-    // Load Blender-authored .glb models asynchronously and swap in cleanly
+    // Load Blender-authored .glb models asynchronously
     void registry.load("town_haven").then(proto => {
       if (!active || !proto) return;
       for (const { root, fallback } of islandGroups.values()) {
@@ -557,11 +1067,22 @@ export function SeaChart({
         root.add(proto.clone(true));
       }
     });
-
     void registry.load("ship_cutter").then(proto => {
       if (!active || !proto) return;
-      for (const view of views.values()) {
+      for (const view of shipViews.values()) {
         if (!view.usingGlb) attachShipModel(view, proto);
+      }
+    });
+    void registry.load("npc_raider").then(proto => {
+      if (!active || !proto) return;
+      for (const view of npcViews.values()) {
+        if (!view.usingGlb) attachNpcModel(view, proto);
+      }
+    });
+    void registry.load("monster_serpent").then(proto => {
+      if (!active || !proto) return;
+      for (const view of monsterViews.values()) {
+        if (!view.usingGlb) attachMonsterModel(view, proto);
       }
     });
 
@@ -601,7 +1122,56 @@ export function SeaChart({
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       if (!raycaster.ray.intersectPlane(seaPlane, hitPoint)) return;
-      const parsed = destination({ x: Math.round(hitPoint.x), y: Math.round(hitPoint.z) });
+
+      const gx = hitPoint.x;
+      const gz = hitPoint.z;
+      const gameRoom = room.current;
+      const state = gameRoom?.state;
+
+      if (gameRoom && state) {
+        // 1. Pick nearest targetable entity within 38 units
+        let bestId: string | null = null;
+        let bestDist = 38;
+
+        for (const [id, npc] of state.npcs) {
+          const d = Math.hypot(npc.x - gx, npc.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("npc", id);
+          }
+        }
+        for (const [id, monster] of state.monsters) {
+          const d = Math.hypot(monster.x - gx, monster.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("monster", id);
+          }
+        }
+        for (const [id, ship] of state.ships) {
+          if (id === gameRoom.sessionId) continue;
+          const d = Math.hypot(ship.x - gx, ship.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("ship", id);
+          }
+        }
+        if (bestId) {
+          onSelectTarget(bestId);
+          return;
+        }
+
+        // 2. Sail directly to clicked Drift Glitter
+        for (const glitter of state.glitters.values()) {
+          if (Math.hypot(glitter.x - gx, glitter.y - gz) <= 30) {
+            const parsed = destination({ x: Math.round(glitter.x), y: Math.round(glitter.y) });
+            if (parsed) onMove(parsed);
+            return;
+          }
+        }
+      }
+
+      // 3. Fall back to open-water click-to-sail
+      const parsed = destination({ x: Math.round(gx), y: Math.round(gz) });
       if (parsed) onMove(parsed);
     }
 
@@ -622,19 +1192,62 @@ export function SeaChart({
       lastTime = now;
       elapsed += delta;
 
-      // Scroll water texture gently
       colorMap.offset.x = (colorMap.offset.x + delta * 0.014) % 1;
       colorMap.offset.y = (colorMap.offset.y + delta * 0.008) % 1;
       bumpMap.offset.x = (bumpMap.offset.x - delta * 0.012) % 1;
       bumpMap.offset.y = (bumpMap.offset.y + delta * 0.011) % 1;
 
-      const gameRoom = room.current;
-      const ships = gameRoom?.state?.ships;
+      // Drain queued combat events into VFX
+      const queued = combatEvents.current;
+      if (queued.length > 0) {
+        while (queued.length > 0) {
+          const ev = queued.shift()!;
+          if (ev.type === "shot") {
+            spawnProjectile(ev.weapon, ev.fromX, ev.fromY, ev.toX, ev.toY);
+            spawnSplash(ev.toX, ev.toY, "hit");
+            spawnPopup(
+              ev.toX,
+              ev.toY,
+              `-${ev.damage}${ev.sunk ? "!" : ""}`,
+              ev.weapon === "harpoon" ? "#72f0c3" : "#ff9b70",
+            );
+          } else if (ev.type === "loot") {
+            spawnSplash(ev.x, ev.y, "loot");
+            const msg = ev.xp > 0 ? `+${ev.gold}g · +${ev.xp} XP` : `+${ev.gold}g`;
+            spawnPopup(ev.x, ev.y, msg, "#f7d469", 52);
+          } else if (ev.type === "repair") {
+            spawnPopup(ev.x, ev.y, `+${ev.healed} HP`, "#7ce087", 54);
+          } else if (ev.type === "respawn") {
+            spawnSplash(ev.x, ev.y, "hit");
+            spawnPopup(ev.x, ev.y, "Respawned", "#f7de9e", 64);
+          }
+        }
+      }
 
-      for (const [id, view] of views) {
+      const gameRoom = room.current;
+      const state = gameRoom?.state;
+      const ships = state?.ships;
+      const npcs = state?.npcs;
+      const monsters = state?.monsters;
+      const glitters = state?.glitters;
+
+      // Remove departed entities
+      for (const [id, view] of shipViews) {
         if (!ships?.has(id)) {
-          disposeShipView(view);
-          views.delete(id);
+          disposeView(view);
+          shipViews.delete(id);
+        }
+      }
+      for (const [id, view] of npcViews) {
+        if (!npcs?.has(id)) {
+          disposeView(view);
+          npcViews.delete(id);
+        }
+      }
+      for (const [id, view] of monsterViews) {
+        if (!monsters?.has(id)) {
+          disposeView(view);
+          monsterViews.delete(id);
         }
       }
 
@@ -642,15 +1255,31 @@ export function SeaChart({
       let ownX = centerX;
       let ownZ = centerZ;
       let hasOwn = false;
+      let ownTargetId = "";
+      const blend = Math.min(1, delta / 0.07);
 
+      // Update player ships
       if (ships && gameRoom) {
-        const blend = Math.min(1, delta / 0.07);
         for (const [id, ship] of ships) {
           const own = id === gameRoom.sessionId;
-          let view = views.get(id);
+          let view = shipViews.get(id);
           if (!view) {
-            view = createShipView(ship.name, own, ship.x, ship.y);
-            views.set(id, view);
+            view = createShipView(ship.name, own, ship.x, ship.y, ship.hp, ship.maxHp);
+            shipViews.set(id, view);
+          }
+
+          if (Math.round(ship.hp) !== view.lastHp || Math.round(ship.maxHp) !== view.lastMaxHp) {
+            view.lastHp = Math.round(ship.hp);
+            view.lastMaxHp = Math.round(ship.maxHp);
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              `${view.name}${own ? " · You" : ""}`,
+              own ? "own" : "other",
+              ship.maxHp > 0 ? ship.hp / ship.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 30);
           }
 
           const moveDx = ship.destinationX - view.root.position.x;
@@ -683,6 +1312,7 @@ export function SeaChart({
             hasOwn = true;
             ownX = view.root.position.x;
             ownZ = view.root.position.z;
+            ownTargetId = ship.targetId;
             const remaining = Math.hypot(ship.destinationX - ship.x, ship.destinationY - ship.y);
             if (remaining > 4) {
               ownShipVisible = true;
@@ -695,8 +1325,236 @@ export function SeaChart({
       }
       destMarker.visible = ownShipVisible;
 
-      // Update instanced wake foam trail
+      // Update NPC ships
+      if (npcs) {
+        for (const [id, npc] of npcs) {
+          let view = npcViews.get(id);
+          if (!view) {
+            view = createNpcView(
+              npc.name,
+              npc.tier,
+              npc.aggressive,
+              npc.x,
+              npc.y,
+              npc.hp,
+              npc.maxHp,
+            );
+            npcViews.set(id, view);
+          }
+
+          if (Math.round(npc.hp) !== view.lastHp || Math.round(npc.maxHp) !== view.lastMaxHp) {
+            view.lastHp = Math.round(npc.hp);
+            view.lastMaxHp = Math.round(npc.maxHp);
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              npc.name,
+              npc.aggressive ? "npc_aggro" : "npc",
+              npc.maxHp > 0 ? npc.hp / npc.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 28);
+          }
+
+          const moveDx = npc.destinationX - view.root.position.x;
+          const moveDz = npc.destinationY - view.root.position.z;
+          const dist = Math.hypot(moveDx, moveDz);
+          view.root.position.x += (npc.x - view.root.position.x) * blend;
+          view.root.position.z += (npc.y - view.root.position.z) * blend;
+
+          if (dist > 2) {
+            const targetYaw = Math.atan2(moveDx, moveDz);
+            view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 6);
+            view.wakeTimer += delta;
+            if (view.wakeTimer >= 0.19) {
+              view.wakeTimer = 0;
+              spawnWake(
+                view.root.position.x - Math.sin(view.yaw) * 18,
+                view.root.position.z - Math.cos(view.yaw) * 18,
+              );
+            }
+          }
+          view.hull.rotation.y = view.yaw;
+          view.hull.position.y = Math.sin(elapsed * 2.0 + view.phase) * 0.65;
+          view.hull.rotation.z = Math.sin(elapsed * 1.6 + view.phase) * 0.045;
+        }
+      }
+
+      // Update Sea Monsters
+      if (monsters) {
+        for (const [id, monster] of monsters) {
+          let view = monsterViews.get(id);
+          if (!view) {
+            view = createMonsterView(monster.name, monster.x, monster.y, monster.hp, monster.maxHp);
+            monsterViews.set(id, view);
+          }
+
+          if (
+            Math.round(monster.hp) !== view.lastHp ||
+            Math.round(monster.maxHp) !== view.lastMaxHp
+          ) {
+            view.lastHp = Math.round(monster.hp);
+            view.lastMaxHp = Math.round(monster.maxHp);
+            view.labelTexture.dispose();
+            view.labelTexture = createLabelTexture(
+              monster.name,
+              "monster",
+              monster.maxHp > 0 ? monster.hp / monster.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 28);
+          }
+
+          const moveDx = monster.destinationX - view.root.position.x;
+          const moveDz = monster.destinationY - view.root.position.z;
+          const dist = Math.hypot(moveDx, moveDz);
+          view.root.position.x += (monster.x - view.root.position.x) * blend;
+          view.root.position.z += (monster.y - view.root.position.z) * blend;
+
+          if (dist > 2) {
+            const targetYaw = Math.atan2(moveDx, moveDz);
+            view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 5);
+          }
+          view.body.rotation.y = view.yaw + Math.sin(elapsed * 2.4 + view.phase) * 0.1;
+          view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.4 - 0.5;
+          view.body.rotation.x = Math.sin(elapsed * 2.2 + view.phase) * 0.06;
+        }
+      }
+
+      // Target lock reticle & weapon range ring
+      let lockPos: Point | null = null;
+      let lockKind: "ship" | "npc" | "monster" | null = null;
+      if (hasOwn && ownTargetId) {
+        const parsed = parseTargetId(ownTargetId);
+        if (parsed) {
+          lockKind = parsed.kind;
+          if (parsed.kind === "npc") {
+            const v = npcViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          } else if (parsed.kind === "monster") {
+            const v = monsterViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          } else {
+            const v = shipViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          }
+        }
+      }
+      if (lockPos && lockKind) {
+        const pulse = 1 + Math.sin(elapsed * 6) * 0.1;
+        targetLockRing.visible = true;
+        targetLockRing.position.set(lockPos.x, 0.58, lockPos.y);
+        targetLockRing.scale.set(pulse, pulse, 1);
+        targetLockMat.color.setHex(lockKind === "monster" ? 0x55e0a2 : 0xff6f4c);
+
+        const r = lockKind === "monster" ? COMBAT.harpoonRange : COMBAT.cannonRange;
+        rangeRing.visible = true;
+        rangeRing.position.set(ownX, 0.36, ownZ);
+        rangeRing.scale.set(r, r, 1);
+        rangeRingMat.color.setHex(lockKind === "monster" ? 0x48c48c : 0xd8b46f);
+      } else {
+        targetLockRing.visible = false;
+        rangeRing.visible = false;
+      }
+
+      // Update Drift / Wreck Glitters InstancedMesh
+      let gIdx = 0;
+      if (glitters) {
+        for (const glitter of glitters.values()) {
+          if (gIdx >= GLITTER_POOL_SIZE) break;
+          const bob = 4.5 + Math.sin(elapsed * 3.5 + gIdx) * 2.2;
+          const s = glitter.kind === "wreck" ? 1.35 : 0.95;
+          tempPos.set(glitter.x, bob, glitter.y);
+          tempEuler.set(0, elapsed * 1.8 + gIdx, Math.sin(elapsed * 2 + gIdx) * 0.25);
+          tempQuat.setFromEuler(tempEuler);
+          tempScale.set(s, s, s);
+          tempMatrix.compose(tempPos, tempQuat, tempScale);
+          glitterMesh.setMatrixAt(gIdx, tempMatrix);
+          gIdx++;
+        }
+      }
+      for (let i = gIdx; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
+      glitterMesh.instanceMatrix.needsUpdate = true;
+
+      // Update projectiles
+      let projDirty = false;
+      for (let i = 0; i < PROJ_POOL_SIZE; i++) {
+        const p = projPool[i];
+        if (!p.active) continue;
+        p.age += delta;
+        projDirty = true;
+        if (p.age >= p.duration) {
+          p.active = false;
+          cannonballMesh.setMatrixAt(i, hiddenMatrix);
+          harpoonMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = p.age / p.duration;
+        const x = p.fromX + (p.toX - p.fromX) * t;
+        const z = p.fromZ + (p.toZ - p.fromZ) * t;
+        const arc = p.kind === "cannon" ? Math.sin(t * Math.PI) * 52 : Math.sin(t * Math.PI) * 14;
+        const y = 12 + arc;
+        const yaw = Math.atan2(p.toX - p.fromX, p.toZ - p.fromZ);
+        tempPos.set(x, y, z);
+        tempEuler.set(0, yaw, 0);
+        tempQuat.setFromEuler(tempEuler);
+        tempScale.set(1, 1, 1);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        if (p.kind === "cannon") {
+          cannonballMesh.setMatrixAt(i, tempMatrix);
+          harpoonMesh.setMatrixAt(i, hiddenMatrix);
+        } else {
+          harpoonMesh.setMatrixAt(i, tempMatrix);
+          cannonballMesh.setMatrixAt(i, hiddenMatrix);
+        }
+      }
+      if (projDirty) {
+        cannonballMesh.instanceMatrix.needsUpdate = true;
+        harpoonMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      // Update splash bursts
+      let splashDirty = false;
+      for (let i = 0; i < SPLASH_POOL_SIZE; i++) {
+        const s = splashPool[i];
+        if (!s.active) continue;
+        s.age += delta;
+        splashDirty = true;
+        if (s.age >= s.duration) {
+          s.active = false;
+          splashMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = s.age / s.duration;
+        const scale = 0.6 + t * 2.8;
+        tempPos.set(s.x, 0.62, s.z);
+        tempQuat.identity();
+        tempScale.set(scale, 1, scale);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        splashMesh.setMatrixAt(i, tempMatrix);
+      }
+      if (splashDirty) splashMesh.instanceMatrix.needsUpdate = true;
+
+      // Update floating popups
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const pop = popups[i];
+        pop.age += delta;
+        if (pop.age >= pop.duration) {
+          scene.remove(pop.sprite);
+          pop.texture.dispose();
+          pop.material.dispose();
+          popups.splice(i, 1);
+          continue;
+        }
+        const t = pop.age / pop.duration;
+        pop.sprite.position.y = pop.startY + t * 34;
+        pop.material.opacity = Math.max(0, 1 - t * t);
+      }
+
+      // Update wake trail
       let wakesDirty = false;
+      tempQuat.identity();
       for (let i = 0; i < WAKE_POOL_SIZE; i++) {
         const puff = wakePool[i];
         if (!puff.active) continue;
@@ -756,8 +1614,18 @@ export function SeaChart({
       observer.disconnect();
       renderer.domElement.removeEventListener("pointerdown", handlePointerDown);
       renderer.domElement.removeEventListener("wheel", handleWheel);
-      for (const view of views.values()) disposeShipView(view);
-      views.clear();
+      for (const view of shipViews.values()) disposeView(view);
+      shipViews.clear();
+      for (const view of npcViews.values()) disposeView(view);
+      npcViews.clear();
+      for (const view of monsterViews.values()) disposeView(view);
+      monsterViews.clear();
+      for (const pop of popups) {
+        scene.remove(pop.sprite);
+        pop.texture.dispose();
+        pop.material.dispose();
+      }
+      popups.length = 0;
       registry.dispose();
       for (const geo of sharedGeometries) geo.dispose();
       for (const mat of sharedMaterials) mat.dispose();
@@ -765,7 +1633,7 @@ export function SeaChart({
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [room, onMove]);
+  }, [room, combatEvents, onMove, onSelectTarget]);
 
   return (
     <div
@@ -773,12 +1641,35 @@ export function SeaChart({
       ref={host}
       tabIndex={0}
       role="application"
-      aria-label="Sea chart. Click or tap to sail. Arrow keys steer your ship. Scroll or use zoom buttons to inspect."
+      aria-label="Sea chart. Click water to sail or enemies to lock. Arrow keys steer. F fires cannons, H launches harpoons, R repairs hull, Escape clears target."
       aria-describedby="chart-help"
       onKeyDown={event => {
         const gameRoom = room.current;
         const ship = gameRoom?.state?.ships?.get(gameRoom.sessionId);
-        if (!ship || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+        if (!ship) return;
+
+        if (event.key === "f" || event.key === "F") {
+          event.preventDefault();
+          onSetCombatMode(ship.combatMode === "cannon" ? "none" : "cannon");
+          return;
+        }
+        if (event.key === "h" || event.key === "H") {
+          event.preventDefault();
+          onSetCombatMode(ship.combatMode === "harpoon" ? "none" : "harpoon");
+          return;
+        }
+        if (event.key === "r" || event.key === "R") {
+          event.preventDefault();
+          onToggleRepair();
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onSelectTarget(null);
+          return;
+        }
+
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
           return;
         }
         event.preventDefault();
@@ -834,7 +1725,7 @@ export function SeaChart({
         {failed
           ? "Sea chart unavailable. You can still sail using the coordinate controls."
           : ready
-            ? "Your Alder Cutter flies gold. Port Alder is a safe harbor."
+            ? "Click enemies to lock (F: Cannons · H: Harpoons · R: Repair). Sail over golden glitters for loot."
             : "Preparing the sea chart…"}
       </p>
     </div>

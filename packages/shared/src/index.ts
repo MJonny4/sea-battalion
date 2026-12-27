@@ -129,13 +129,15 @@ export function stepMovement(
   ship: MovingShip,
   elapsedMs: number,
   islands: readonly IslandObstacle[] = [],
+  speedOverride?: number,
 ): void {
   const dx = ship.destinationX - ship.x;
   const dy = ship.destinationY - ship.y;
   const distance = Math.hypot(dx, dy);
   if (distance === 0) return;
 
-  const step = SEA.speed * Math.max(0, Math.min(elapsedMs, SEA.maximumStepMs)) / 1000;
+  const speed = speedOverride ?? SEA.speed;
+  const step = speed * Math.max(0, Math.min(elapsedMs, SEA.maximumStepMs)) / 1000;
   if (distance <= step) {
     ship.x = ship.destinationX;
     ship.y = ship.destinationY;
@@ -160,8 +162,39 @@ export function stepMovement(
   }
 }
 
-export { Ship, SeaState } from "./state.js";
+export { Ship, NpcShip, SeaMonster, Glitter, SeaState } from "./state.js";
+export {
+  COMBAT,
+  NPC_ARCHETYPES,
+  MONSTER_ARCHETYPES,
+  formatTargetId,
+  parseTargetId,
+  validateSelectTarget,
+  validateCombatMode,
+  validateRepairToggle,
+  isPointInSafeHarbor,
+  canAttackTarget,
+  computeDamage,
+  safeHarborRespawnPoint,
+  type TargetKind,
+  type CombatMode,
+  type NpcArchetypeId,
+  type MonsterArchetypeId,
+  type NpcArchetype,
+  type MonsterArchetype,
+  type ParsedTargetId,
+  type AttackBlockReason,
+  type CombatEvent,
+} from "./combat.js";
 export interface CommandError {
-  code: "INVALID_DESTINATION";
+  code:
+    | "INVALID_DESTINATION"
+    | "INVALID_TARGET"
+    | "INVALID_COMBAT_MODE"
+    | "INVALID_REPAIR"
+    | "SAFE_HARBOR"
+    | "WRONG_WEAPON"
+    | "COMBAT_COOLDOWN"
+    | "FULL_HP";
   message: string;
 }

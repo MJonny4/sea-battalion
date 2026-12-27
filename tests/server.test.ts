@@ -1,15 +1,15 @@
 import { after, afterEach, before, it } from "node:test";
 import assert from "node:assert/strict";
 import { Client, type Room } from "@colyseus/sdk";
-import { MAP_1_1, SEA, type SeaState } from "@seebataillon/shared";
+import { MAP_1_1, SEA, formatTargetId, type SeaState } from "@seebataillon/shared";
 import { createGameServer } from "../apps/backend/src/server.ts";
 
 const server = createGameServer();
 let endpoint: string;
 const rooms: Room<unknown, SeaState>[] = [];
 
-async function until(condition: () => boolean) {
-  const deadline = Date.now() + 4000;
+async function until(condition: () => boolean, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
   while (!condition()) {
     if (Date.now() > deadline) throw new Error("Shared state did not settle.");
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -110,4 +110,61 @@ it("stops a ship at Port Alder's shoreline instead of sailing through the island
   const ship = room.state.ships.get(room.sessionId)!;
   const dist = Math.hypot(ship.x - port.x, ship.y - port.y);
   assert.ok(dist >= port.collisionRadius + SEA.radius - 0.1, `Expected distance >= ${port.collisionRadius + SEA.radius}, got ${dist}`);
+});
+
+it("refuses weapons inside Port Alder safe harbor", async () => {
+  const room = await join("Safe Harbor Gunner");
+  await until(() => room.state.npcs.size > 0);
+  const firstNpcId = [...room.state.npcs.keys()][0];
+  room.send("selectTarget", { targetId: formatTargetId("npc", firstNpcId) });
+  await until(() => room.state.ships.get(room.sessionId)!.targetId === formatTargetId("npc", firstNpcId));
+
+  const errPromise = new Promise<{ code: string }>(resolve => room.onMessage("commandError", resolve));
+  room.send("setCombatMode", { mode: "cannon" });
+  const err = await errPromise;
+  assert.equal(err.code, "SAFE_HARBOR");
+  assert.equal(room.state.ships.get(room.sessionId)!.combatMode, "none");
+});
+
+it("sinks a Reef Skiff for Gold and XP, and allows harpooning a Kelp Stalker", { timeout: 20_000 }, async () => {
+  const room = await join("Hunter Ada");
+  await until(() => room.state.npcs.has("npc_skiff_1") && room.state.monsters.has("monster_serpent_1"));
+
+  // Sail out of safe harbor into range of Reef Skiff
+  const skiff = room.state.npcs.get("npc_skiff_1")!;
+  room.send("moveTo", { x: skiff.x - 100, y: skiff.y + 80 });
+  room.send("selectTarget", { targetId: "npc:npc_skiff_1" });
+  await until(() => {
+    const s = room.state.ships.get(room.sessionId)!;
+    return s.x > 600 && s.y < 400;
+  }, 6000);
+
+  room.send("setCombatMode", { mode: "cannon" });
+  await until(() => {
+    const s = room.state.ships.get(room.sessionId)!;
+    return s.gold >= 35 && s.xp >= 25 && s.kills >= 1;
+  }, 12_000);
+
+  // Switch to Kelp Stalker and verify harpoon hit
+  const monster = room.state.monsters.get("monster_serpent_1")!;
+  const initialMonsterHp = monster.hp;
+  room.send("moveTo", { x: monster.x - 80, y: monster.y });
+  room.send("selectTarget", { targetId: "monster:monster_serpent_1" });
+  await until(() => {
+    const s = room.state.ships.get(room.sessionId)!;
+    return Math.hypot(s.x - monster.x, s.y - monster.y) <= 210;
+  }, 6000);
+  room.send("setCombatMode", { mode: "harpoon" });
+  await until(() => {
+    const m = room.state.monsters.get("monster_serpent_1");
+    return !m || m.hp < initialMonsterHp;
+  }, 5000);
+
+  // Verify moving cancels repair toggle
+  const own = room.state.ships.get(room.sessionId)!;
+  room.send("setCombatMode", { mode: "none" });
+  room.send("moveTo", { x: own.x + 120, y: own.y });
+  room.send("setRepair", { active: true });
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(room.state.ships.get(room.sessionId)!.repairing, false);
 });

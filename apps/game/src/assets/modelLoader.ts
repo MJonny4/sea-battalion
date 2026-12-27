@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
-export type ModelAssetId = "ship_cutter" | "town_haven";
+export type ModelAssetId = "ship_cutter" | "town_haven" | "npc_raider" | "monster_serpent";
 
 const MODEL_PATHS: Record<ModelAssetId, string> = {
   ship_cutter: "/models/ship_cutter.glb",
   town_haven: "/models/town_haven.glb",
+  npc_raider: "/models/npc_raider.glb",
+  monster_serpent: "/models/monster_serpent.glb",
 };
 
 export interface ClonedAsset {
@@ -101,6 +103,46 @@ export class ModelRegistry {
     });
 
     return { group, ownedMaterials };
+  }
+
+  cloneNpcAsset(prototype: THREE.Group, tier: number): ClonedAsset {
+    const group = prototype.clone(true);
+    group.scale.setScalar(tier >= 2 ? 1.08 : 0.88);
+    const ownedMaterials: THREE.Material[] = [];
+
+    group.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const isPennant =
+        child.name.includes("Pennant") ||
+        (!Array.isArray(child.material) && child.material.name === "PennantMat");
+      const isTrim =
+        child.name.includes("HullTrim") ||
+        (!Array.isArray(child.material) && child.material.name === "HullTrim");
+
+      if (isPennant && !Array.isArray(child.material)) {
+        const mat = child.material.clone();
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.setHex(tier >= 2 ? 0xc93b2b : 0xd68c3a);
+        }
+        child.material = mat;
+        ownedMaterials.push(mat);
+      } else if (isTrim && !Array.isArray(child.material)) {
+        const mat = child.material.clone();
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          mat.color.setHex(tier >= 2 ? 0x3b3332 : 0x7a6552);
+        }
+        child.material = mat;
+        ownedMaterials.push(mat);
+      }
+    });
+
+    return { group, ownedMaterials };
+  }
+
+  cloneMonsterAsset(prototype: THREE.Group): ClonedAsset {
+    const group = prototype.clone(true);
+    group.scale.setScalar(1.0);
+    return { group, ownedMaterials: [] };
   }
 
   dispose(): void {

@@ -248,8 +248,10 @@ export {
 export {
   SOCIAL,
   EVENT_BOSS,
+  GUILD_DOCTRINE_TIERS,
   validateChatMessage,
   validateGuildCreate,
+  validateGuildDonate,
   validatePrivateMessage,
   type ChatChannel,
   type ChatMessage,

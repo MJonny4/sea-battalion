@@ -17,6 +17,7 @@ export interface AchievementSpec {
   target: number;
   rewardGold: number;
   rewardXp: number;
+  rewardDoubloons?: number;
 }
 
 export const ACHIEVEMENT_CATALOG: Record<AchievementId, AchievementSpec> = {
@@ -51,6 +52,7 @@ export const ACHIEVEMENT_CATALOG: Record<AchievementId, AchievementSpec> = {
     target: 1,
     rewardGold: 250,
     rewardXp: 140,
+    rewardDoubloons: 20,
   },
   battalion_founder: {
     id: "battalion_founder",
@@ -67,6 +69,7 @@ export const ACHIEVEMENT_CATALOG: Record<AchievementId, AchievementSpec> = {
     target: 1,
     rewardGold: 160,
     rewardXp: 90,
+    rewardDoubloons: 25,
   },
   boss_slayer: {
     id: "boss_slayer",
@@ -75,6 +78,7 @@ export const ACHIEVEMENT_CATALOG: Record<AchievementId, AchievementSpec> = {
     target: 1,
     rewardGold: 350,
     rewardXp: 200,
+    rewardDoubloons: 50,
   },
   veteran_officer: {
     id: "veteran_officer",

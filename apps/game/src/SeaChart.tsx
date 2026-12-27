@@ -1459,15 +1459,19 @@ export function SeaChart({
               "#f7d469",
               78,
             );
+          } else if (ev.type === "burn") {
+            spawnSplash(ev.x, ev.y, "hit");
+            spawnPopup(ev.x, ev.y, `-${ev.damage} Burn${ev.sunk ? "!" : ""}`, "#ff732e", 72);
           } else if (ev.type === "loot") {
             spawnSplash(ev.x, ev.y, "loot");
             seaAudio.playLoot();
+            const dbSuffix = ev.doubloons && ev.doubloons > 0 ? ` · +${ev.doubloons} Db` : "";
             const msg =
               ev.kind === "lockbox"
-                ? `Lockbox! +${ev.gold}g · +5 AP`
+                ? `Lockbox! +${ev.gold}g${dbSuffix} · +5 AP`
                 : ev.xp > 0
-                  ? `+${ev.gold}g · +${ev.xp} XP`
-                  : `+${ev.gold}g`;
+                  ? `+${ev.gold}g${dbSuffix} · +${ev.xp} XP`
+                  : `+${ev.gold}g${dbSuffix}`;
             spawnPopup(ev.x, ev.y, msg, ev.kind === "lockbox" ? "#d99bff" : "#f7d469", 56);
           } else if (ev.type === "repair") {
             seaAudio.playRepair();

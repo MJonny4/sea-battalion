@@ -5,6 +5,7 @@ import {
   CANNON_CATALOG,
   CREW_CATALOG,
   EQUIPMENT_CATALOG,
+  GUILD_DOCTRINE_TIERS,
   MAPS,
   MARINE_BUNDLE,
   QUEST_CATALOG,
@@ -119,6 +120,7 @@ export function HarborPortal({
   const [guildName, setGuildName] = useState("");
   const [guildTag, setGuildTag] = useState("");
   const [guildMotto, setGuildMotto] = useState("");
+  const [donateAmount, setDonateAmount] = useState("50");
   const [logbook, setLogbook] = useState<LogbookEntry[]>([]);
   const [inbox, setInbox] = useState<PrivateMessage[]>([]);
   const [outbox, setOutbox] = useState<PrivateMessage[]>([]);
@@ -243,6 +245,50 @@ export function HarborPortal({
       await loadGuilds();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not leave Battalion.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitDonateGuild(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const amount = Math.round(Number(donateAmount));
+      const data = await apiPost<{ profile: CaptainProfile; guild: GuildInfo }>(
+        "/api/harbor/guilds/donate",
+        { amount },
+        token,
+      );
+      onProfileChange(data.profile);
+      setMyGuild(data.guild);
+      setNotice(`Donated ${amount}g to Battalion [${data.guild.tag}] treasury.`);
+      await loadGuilds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not donate to treasury.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function submitUpgradeDoctrine() {
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{ profile: CaptainProfile; guild: GuildInfo }>(
+        "/api/harbor/guilds/upgrade",
+        {},
+        token,
+      );
+      onProfileChange(data.profile);
+      setMyGuild(data.guild);
+      setNotice(`Upgraded [${data.guild.tag}] to Fleet Doctrine Tier ${data.guild.perkLevel}.`);
+      await loadGuilds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not upgrade Fleet Doctrine.");
     } finally {
       setWorking(false);
     }
@@ -434,7 +480,9 @@ export function HarborPortal({
   const activeHull = SHIP_HULLS[profile.activeShipId];
   const currentMap = MAPS[profile.currentMapId] ?? MAPS["1-1"];
   const totalCannons =
-    (profile.cannons.iron_six_pounder ?? 0) + (profile.cannons.brass_twelve_pounder ?? 0);
+    (profile.cannons.iron_six_pounder ?? 0) +
+    (profile.cannons.brass_twelve_pounder ?? 0) +
+    (profile.cannons.admiralty_eighteen_pounder ?? 0);
 
   return (
     <section className="harbor-panel" aria-labelledby="harbor-heading">
@@ -442,7 +490,8 @@ export function HarborPortal({
         <div>
           <h2 id="harbor-heading">Port Alder · {profile.captainName}</h2>
           <p id="harbor-summary">
-            Rank {profile.rank} ({rankTitle(profile.rank)}) · {profile.gold}g · {profile.xp} XP ·{" "}
+            Rank {profile.rank} ({rankTitle(profile.rank)}) · {profile.gold}g ·{" "}
+            <span id="harbor-doubloons">{profile.doubloons} Db</span> · {profile.xp} XP ·{" "}
             {activeHull.name} · Sector {currentMap.code}
           </p>
         </div>
@@ -620,7 +669,9 @@ export function HarborPortal({
               </div>
               <div>
                 <dt>Treasury</dt>
-                <dd id="harbor-gold">{profile.gold}g</dd>
+                <dd id="harbor-gold">
+                  {profile.gold}g · {profile.doubloons} Db
+                </dd>
               </div>
               <div>
                 <dt>Experience</dt>
@@ -738,7 +789,11 @@ export function HarborPortal({
             const spec = CANNON_CATALOG[id];
             const ownedCount = profile.cannons[id] ?? 0;
             const slotsFull = totalCannons >= stats.cannonSlots;
-            const cantAfford = profile.gold < spec.price;
+            const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+            const cantAfford = usesDb
+              ? profile.doubloons < (spec.doubloonPrice ?? 0)
+              : profile.gold < spec.price;
+            const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
             return (
               <article key={id} className="harbor-card">
                 <h3>{spec.name}</h3>
@@ -770,14 +825,21 @@ export function HarborPortal({
                     )
                   }
                 >
-                  {slotsFull ? "All slots full" : `Buy Cannon (${spec.price}g)`}
+                  {slotsFull ? "All slots full" : `Buy Cannon (${priceText})`}
                 </button>
               </article>
             );
           })}
 
-          {(["chain_shot", "incendiary_shot", "ap_shot", "barbed_harpoon"] as LimitedAmmoId[]).map(
-            id => {
+          {(
+            [
+              "chain_shot",
+              "grapeshot",
+              "incendiary_shot",
+              "ap_shot",
+              "barbed_harpoon",
+            ] as LimitedAmmoId[]
+          ).map(id => {
             const spec = AMMO_CATALOG[id];
             const count = profile.ammo[id] ?? 0;
             const cantAfford = profile.gold < spec.price;
@@ -940,7 +1002,11 @@ export function HarborPortal({
             const spec = EQUIPMENT_CATALOG[id];
             const owned = profile.ownedEquipment.includes(id);
             const equipped = profile.equipment[spec.slot] === id;
-            const cantAfford = !owned && profile.gold < spec.price;
+            const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+            const cantAfford =
+              !owned &&
+              (usesDb ? profile.doubloons < (spec.doubloonPrice ?? 0) : profile.gold < spec.price);
+            const priceLabel = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
             const slotLabel =
               spec.slot === "sails"
                 ? "Sails"
@@ -1017,7 +1083,7 @@ export function HarborPortal({
                       )
                     }
                   >
-                    Buy {spec.name} ({spec.price}g)
+                    Buy {spec.name} ({priceLabel})
                   </button>
                 )}
               </article>
@@ -1121,7 +1187,56 @@ export function HarborPortal({
                   <dt>Territories held</dt>
                   <dd>{myGuild.territoriesHeld}</dd>
                 </div>
+                <div>
+                  <dt>Battalion treasury</dt>
+                  <dd id="guild-treasury">{myGuild.treasuryGold}g</dd>
+                </div>
+                <div>
+                  <dt>Fleet Doctrine</dt>
+                  <dd id="guild-doctrine">
+                    Tier {myGuild.perkLevel} / 3
+                    {myGuild.perkLevel > 0
+                      ? ` (+${myGuild.perkLevel * 5}% speed & repair)`
+                      : ""}
+                  </dd>
+                </div>
               </dl>
+              <form className="harbor-form" onSubmit={submitDonateGuild}>
+                <label htmlFor="guild-donate-amount">
+                  Donate Gold (25–1000g)
+                  <input
+                    id="guild-donate-amount"
+                    type="number"
+                    min={25}
+                    max={1000}
+                    step={5}
+                    value={donateAmount}
+                    onChange={e => setDonateAmount(e.target.value)}
+                    required
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={working || profile.gold < 25}
+                >
+                  Donate Gold
+                </button>
+              </form>
+              {myGuild.leaderAccountId === profile.accountId && (() => {
+                const nextTier = GUILD_DOCTRINE_TIERS.find(t => t.level === myGuild.perkLevel + 1);
+                return (
+                  <button
+                    type="button"
+                    id="upgrade-doctrine-btn"
+                    disabled={working || !nextTier || myGuild.treasuryGold < nextTier.cost}
+                    onClick={() => void submitUpgradeDoctrine()}
+                  >
+                    {nextTier
+                      ? `Upgrade Doctrine (${nextTier.cost}g)`
+                      : "Fleet Doctrine Maxed"}
+                  </button>
+                );
+              })()}
               <div className="table-scroll">
                 <table className="harbor-table">
                   <thead>
@@ -1517,7 +1632,9 @@ export function HarborPortal({
                   <div>
                     <dt>Reward</dt>
                     <dd>
-                      {spec.rewardGold}g · {spec.rewardXp} XP
+                      {spec.rewardGold}g
+                      {spec.rewardDoubloons ? ` · ${spec.rewardDoubloons} Db` : ""} ·{" "}
+                      {spec.rewardXp} XP
                     </dd>
                   </div>
                 </dl>

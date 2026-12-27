@@ -74,6 +74,11 @@ interface ShipRuntime {
   lastKeyHintAt: number;
   lockboxesOpened: number;
   bossesSunk: number;
+  burnTicksRemaining: number;
+  burnNextAtMs: number;
+  burnDamage: number;
+  burnSourceSessionId: string;
+  weakenedUntilMs: number;
   slowUntilMs: number;
   slowFactor: number;
   repairAccum: number;
@@ -102,6 +107,11 @@ interface NpcRuntime {
   patrolWaitMs: number;
   slowUntilMs: number;
   slowFactor: number;
+  burnTicksRemaining: number;
+  burnNextAtMs: number;
+  burnDamage: number;
+  burnSourceSessionId: string;
+  weakenedUntilMs: number;
 }
 
 interface MonsterRuntime {
@@ -130,6 +140,7 @@ interface RespawnEntry {
 
 function getAmmoStock(ship: Ship, ammoId: LimitedAmmoId): number {
   if (ammoId === "chain_shot") return ship.chainShotCount;
+  if (ammoId === "grapeshot") return ship.grapeshotCount;
   if (ammoId === "incendiary_shot") return ship.incendiaryShotCount;
   if (ammoId === "ap_shot") return ship.apShotCount;
   return ship.barbedHarpoonCount;
@@ -139,6 +150,11 @@ function consumeAmmo(ship: Ship, ammoId: LimitedAmmoId): boolean {
   if (ammoId === "chain_shot") {
     if (ship.chainShotCount <= 0) return false;
     ship.chainShotCount -= 1;
+    return true;
+  }
+  if (ammoId === "grapeshot") {
+    if (ship.grapeshotCount <= 0) return false;
+    ship.grapeshotCount -= 1;
     return true;
   }
   if (ammoId === "incendiary_shot") {
@@ -539,12 +555,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.hp = stats.maxHp;
       ship.maxHp = stats.maxHp;
       ship.gold = profile.gold;
+      ship.doubloons = profile.doubloons;
       ship.xp = profile.xp;
       ship.rank = profile.rank;
       ship.kills = profile.kills;
       ship.ammoType = "round_shot";
       ship.harpoonType = "bronze_harpoon";
       ship.chainShotCount = profile.ammo.chain_shot;
+      ship.grapeshotCount = profile.ammo.grapeshot;
       ship.incendiaryShotCount = profile.ammo.incendiary_shot;
       ship.apShotCount = profile.ammo.ap_shot;
       ship.barbedHarpoonCount = profile.ammo.barbed_harpoon;
@@ -564,6 +582,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         lastKeyHintAt: -10_000,
         lockboxesOpened: profile.lockboxesOpened,
         bossesSunk: profile.bossesSunk,
+        burnTicksRemaining: 0,
+        burnNextAtMs: 0,
+        burnDamage: 0,
+        burnSourceSessionId: "",
+        weakenedUntilMs: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
         repairAccum: 0,
@@ -588,12 +611,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.hp = COMBAT.baseMaxHp;
       ship.maxHp = COMBAT.baseMaxHp;
       ship.gold = 0;
+      ship.doubloons = 0;
       ship.xp = 0;
       ship.rank = 1;
       ship.kills = 0;
       ship.ammoType = "round_shot";
       ship.harpoonType = "bronze_harpoon";
       ship.chainShotCount = 0;
+      ship.grapeshotCount = 0;
       ship.incendiaryShotCount = 0;
       ship.apShotCount = 0;
       ship.barbedHarpoonCount = 0;
@@ -613,6 +638,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         lastKeyHintAt: -10_000,
         lockboxesOpened: 0,
         bossesSunk: 0,
+        burnTicksRemaining: 0,
+        burnNextAtMs: 0,
+        burnDamage: 0,
+        burnSourceSessionId: "",
+        weakenedUntilMs: -10_000,
         slowUntilMs: -10_000,
         slowFactor: 1,
         repairAccum: 0,
@@ -715,12 +745,14 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     if (!ship || !rt || !rt.accountId) return;
     this.store.saveVoyageProgress(rt.accountId, {
       gold: ship.gold,
+      doubloons: ship.doubloons,
       xp: ship.xp,
       rank: ship.rank,
       kills: ship.kills,
       currentMapId: mapOverride ?? this.mapDef.id,
       ammo: {
         chain_shot: ship.chainShotCount,
+        grapeshot: ship.grapeshotCount,
         incendiary_shot: ship.incendiaryShotCount,
         ap_shot: ship.apShotCount,
         barbed_harpoon: ship.barbedHarpoonCount,
@@ -810,6 +842,12 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       );
       return;
     }
+    const targetWeakened =
+      target.kind === "npc"
+        ? this.simTimeMs < (this.npcRuntime.get(target.entityId)?.weakenedUntilMs ?? -10_000)
+        : target.kind === "ship"
+          ? this.simTimeMs < (this.shipRuntime.get(target.entityId)?.weakenedUntilMs ?? -10_000)
+          : false;
     const check = canBoardTarget(
       ship,
       target.entity,
@@ -819,6 +857,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.marines,
       this.mapDef.islands,
       this.mapDef.pvpMode === "full",
+      targetWeakened,
     );
     if (!check.ok) {
       const messages: Record<typeof check.reason, string> = {
@@ -947,6 +986,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       patrolWaitMs: 0,
       slowUntilMs: -10_000,
       slowFactor: 1,
+      burnTicksRemaining: 0,
+      burnNextAtMs: 0,
+      burnDamage: 0,
+      burnSourceSessionId: "",
+      weakenedUntilMs: -10_000,
     });
   }
 
@@ -1066,6 +1110,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             const gainedGold = Math.round(glitter.gold * rt.goldMultiplier);
             const gainedXp = Math.round(30 * rt.xpMultiplier);
             ship.gold += gainedGold;
+            ship.doubloons += 15;
             ship.xp += gainedXp;
             ship.apShotCount += 5;
             if (rt.activeQuest && rt.activeQuest.status === "active") {
@@ -1075,7 +1120,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             this.queueLogbook(
               rt,
               "voyage",
-              `Unlocked a Sunken Lockbox in ${this.mapDef.code} (+${gainedGold}g, +${gainedXp} XP, +5 AP Shot).`,
+              `Unlocked a Sunken Lockbox in ${this.mapDef.code} (+${gainedGold}g, +15 Db, +${gainedXp} XP, +5 AP Shot).`,
             );
             this.state.glitters.delete(glitterId);
             this.glitterRuntime.delete(glitterId);
@@ -1085,6 +1130,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
               y: glitter.y,
               gold: gainedGold,
               xp: gainedXp,
+              doubloons: 15,
               sessionId,
               kind: "lockbox",
             });
@@ -1185,9 +1231,87 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       }
     }
 
-    // 6. Territory capture beacon & Event Boss timer (pure RAM, flushed outside tick)
+    // 6. Burns, territory capture beacon & Event Boss timer (pure RAM, flushed outside tick)
+    this.tickBurns();
     this.tickTerritory(dt);
     this.tickEventBoss();
+  }
+
+  private tickBurns() {
+    for (const [npcId, npc] of [...this.state.npcs.entries()]) {
+      const rt = this.npcRuntime.get(npcId);
+      if (!rt || rt.burnTicksRemaining <= 0 || this.simTimeMs < rt.burnNextAtMs) continue;
+      if (npc.hp <= 0) {
+        rt.burnTicksRemaining = 0;
+        continue;
+      }
+      rt.burnTicksRemaining -= 1;
+      rt.burnNextAtMs = this.simTimeMs + 1500;
+      const dmg = Math.max(1, rt.burnDamage);
+      npc.hp = Math.max(0, npc.hp - dmg);
+      const sunk = npc.hp <= 0;
+      this.emitCombat({
+        type: "burn",
+        x: npc.x,
+        y: npc.y,
+        damage: dmg,
+        sunk,
+        targetId: formatTargetId("npc", npcId),
+      });
+      if (sunk) {
+        const killer = rt.burnSourceSessionId
+          ? this.state.ships.get(rt.burnSourceSessionId)
+          : undefined;
+        const killerRt = rt.burnSourceSessionId
+          ? this.shipRuntime.get(rt.burnSourceSessionId)
+          : undefined;
+        if (killer && killerRt) {
+          this.handleNpcSunk(npcId, npc, rt.burnSourceSessionId, killer, killerRt);
+        } else {
+          this.state.npcs.delete(npcId);
+          this.npcRuntime.delete(npcId);
+          this.clearTargetLocks(formatTargetId("npc", npcId));
+        }
+      }
+    }
+
+    for (const [sid, ship] of [...this.state.ships.entries()]) {
+      const rt = this.shipRuntime.get(sid);
+      if (!rt || rt.burnTicksRemaining <= 0 || this.simTimeMs < rt.burnNextAtMs) continue;
+      if (ship.hp <= 0) {
+        rt.burnTicksRemaining = 0;
+        continue;
+      }
+      rt.burnTicksRemaining -= 1;
+      rt.burnNextAtMs = this.simTimeMs + 1500;
+      const dmg = Math.max(1, rt.burnDamage);
+      ship.hp = Math.max(0, ship.hp - dmg);
+      ship.repairing = false;
+      rt.lastDamagedAt = this.simTimeMs;
+      const sunk = ship.hp <= 0;
+      this.emitCombat({
+        type: "burn",
+        x: ship.x,
+        y: ship.y,
+        damage: dmg,
+        sunk,
+        targetId: formatTargetId("ship", sid),
+      });
+      if (sunk) {
+        const killer = rt.burnSourceSessionId
+          ? this.state.ships.get(rt.burnSourceSessionId)
+          : undefined;
+        const killerRt = rt.burnSourceSessionId
+          ? this.shipRuntime.get(rt.burnSourceSessionId)
+          : undefined;
+        if (killer && killerRt && rt.burnSourceSessionId !== sid) {
+          killer.xp += Math.round(COMBAT.playerKillXp * killerRt.xpMultiplier);
+          killer.kills += 1;
+          this.markDirty(killerRt);
+        }
+        this.respawnPlayerShip(sid, ship);
+      }
+    }
   }
 
   private emitAnnouncement(kind: SectorAnnouncement["kind"], message: string) {
@@ -1378,6 +1502,15 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         npcRt.slowFactor = ammoSpec.slowFactor;
         npcRt.slowUntilMs = this.simTimeMs + ammoSpec.slowMs;
       }
+      if (npcRt && ammoSpec.burnDamage && ammoSpec.burnTicks && ammoSpec.burnIntervalMs) {
+        npcRt.burnDamage = ammoSpec.burnDamage;
+        npcRt.burnTicksRemaining = ammoSpec.burnTicks;
+        npcRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
+        npcRt.burnSourceSessionId = sessionId;
+      }
+      if (npcRt && ammoSpec.weakenBoardingMs) {
+        npcRt.weakenedUntilMs = this.simTimeMs + ammoSpec.weakenBoardingMs;
+      }
       sunk = npc.hp <= 0;
       this.emitCombat({
         type: "shot",
@@ -1418,6 +1551,18 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         if (ammoSpec.slowFactor && ammoSpec.slowMs) {
           victimRt.slowFactor = ammoSpec.slowFactor;
           victimRt.slowUntilMs = this.simTimeMs + ammoSpec.slowMs;
+        }
+        if (ammoSpec.burnDamage && ammoSpec.burnTicks && ammoSpec.burnIntervalMs) {
+          victimRt.burnDamage = ammoSpec.burnDamage;
+          victimRt.burnTicksRemaining = ammoSpec.burnTicks;
+          victimRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
+          victimRt.burnSourceSessionId = sessionId;
+        }
+        if (ammoSpec.stripsMarines && ammoSpec.stripsMarines > 0) {
+          victim.marines = Math.max(0, victim.marines - ammoSpec.stripsMarines);
+        }
+        if (ammoSpec.weakenBoardingMs) {
+          victimRt.weakenedUntilMs = this.simTimeMs + ammoSpec.weakenBoardingMs;
         }
       }
       sunk = victim.hp <= 0;
@@ -1468,15 +1613,21 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         ? `Sank Event Boss ${npc.name} in ${this.mapDef.code} (+${goldEarned}g, +${xpEarned} XP).`
         : `Sank ${npc.name} in ${this.mapDef.code} (+${goldEarned}g, +${xpEarned} XP).`,
     );
+    const bossDoubloons = isBoss
+      ? npc.archetype === "ashen_adelheid"
+        ? 60
+        : 35
+      : 0;
     if (isBoss) {
       killerRt.bossesSunk += 1;
+      killer.doubloons += bossDoubloons;
       if (killer.salvageKeys < SALVAGE_KEY.maxKeys) {
         killer.salvageKeys += 1;
       }
       this.spawnGlitter("lockbox", { x: npc.x - 16, y: npc.y + 14 }, 140);
       this.emitAnnouncement(
         "event",
-        `Event Victory: ${killer.name} sank the ${npc.name} (+${goldEarned}g, +${xpEarned} XP, +1 Salvage Key)!`,
+        `Event Victory: ${killer.name} sank the ${npc.name} (+${goldEarned}g, +${bossDoubloons} Db, +${xpEarned} XP, +1 Salvage Key)!`,
       );
     }
     this.emitCombat({
@@ -1485,6 +1636,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       y: npc.y,
       gold: goldEarned,
       xp: xpEarned,
+      doubloons: bossDoubloons > 0 ? bossDoubloons : undefined,
       sessionId: killerSessionId,
       kind: "bounty",
     });

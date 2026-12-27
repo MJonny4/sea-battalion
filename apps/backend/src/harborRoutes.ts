@@ -346,6 +346,28 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     }
   });
 
+  router.post("/harbor/guilds/donate", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const result = store.donateToGuild(auth.profile.accountId, request.body);
+      response.json(result);
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/guilds/upgrade", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const result = store.upgradeGuildDoctrine(auth.profile.accountId);
+      response.json(result);
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
   router.get("/harbor/leaderboard", (_request, response) => {
     response.json(store.getLeaderboard());
   });

@@ -8,6 +8,7 @@ import {
   CANNON_CATALOG,
   CREW_CATALOG,
   EQUIPMENT_CATALOG,
+  GUILD_DOCTRINE_TIERS,
   MARINE_BUNDLE,
   QUEST_CATALOG,
   RANKS,
@@ -21,6 +22,7 @@ import {
   isQuestComplete,
   isValidMapId,
   validateGuildCreate,
+  validateGuildDonate,
   validatePassword,
   validatePrivateMessage,
   validateUsername,
@@ -73,6 +75,7 @@ interface CaptainRow {
   username: string;
   captain_name: string;
   gold: number;
+  doubloons: number;
   xp: number;
   rank: number;
   kills: number;
@@ -95,16 +98,18 @@ interface CaptainRow {
   guild_id: string | null;
   guild_tag: string | null;
   guild_name: string | null;
+  guild_perk_level: number | null;
   unread_messages: number;
 }
 
 export interface VoyageSnapshot {
   gold: number;
+  doubloons?: number;
   xp: number;
   rank: number;
   kills: number;
   currentMapId?: MapId;
-  ammo: Record<LimitedAmmoId, number>;
+  ammo: Partial<Record<LimitedAmmoId, number>>;
   salvageKeys?: number;
   lockboxesOpened?: number;
   bossesSunk?: number;
@@ -133,12 +138,14 @@ function parseJson<T>(raw: string | null, fallback: T): T {
 
 function rowToProfile(row: CaptainRow): CaptainProfile {
   const owned = parseJson<ShipHullId[]>(row.owned_ships_json, ["ship_cutter"]);
-  const cannons = parseJson<Record<CannonId, number>>(row.cannons_json, {
+  const cannons = parseJson<Partial<Record<CannonId, number>>>(row.cannons_json, {
     iron_six_pounder: 4,
     brass_twelve_pounder: 0,
+    admiralty_eighteen_pounder: 0,
   });
-  const ammo = parseJson<Record<LimitedAmmoId, number>>(row.ammo_json, {
+  const ammo = parseJson<Partial<Record<LimitedAmmoId, number>>>(row.ammo_json, {
     chain_shot: 0,
+    grapeshot: 0,
     incendiary_shot: 0,
     ap_shot: 0,
     barbed_harpoon: 0,
@@ -174,6 +181,7 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     username: row.username,
     captainName: row.captain_name,
     gold: row.gold,
+    doubloons: Math.max(0, Number(row.doubloons ?? 0)),
     xp: row.xp,
     rank: row.rank,
     kills: row.kills,
@@ -183,9 +191,11 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     cannons: {
       iron_six_pounder: Math.max(0, cannons.iron_six_pounder ?? 0),
       brass_twelve_pounder: Math.max(0, cannons.brass_twelve_pounder ?? 0),
+      admiralty_eighteen_pounder: Math.max(0, cannons.admiralty_eighteen_pounder ?? 0),
     },
     ammo: {
       chain_shot: Math.max(0, ammo.chain_shot ?? 0),
+      grapeshot: Math.max(0, ammo.grapeshot ?? 0),
       incendiary_shot: Math.max(0, ammo.incendiary_shot ?? 0),
       ap_shot: Math.max(0, ammo.ap_shot ?? 0),
       barbed_harpoon: Math.max(0, ammo.barbed_harpoon ?? 0),
@@ -199,6 +209,7 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     guildId: row.guild_id ?? null,
     guildTag: row.guild_tag ?? null,
     guildName: row.guild_name ?? null,
+    guildPerkLevel: Math.max(0, Math.min(3, Number(row.guild_perk_level ?? 0))),
     unreadMessages: Math.max(0, Number(row.unread_messages ?? 0)),
     salvageKeys: Math.max(0, Number(row.salvage_keys ?? 0)),
     lockboxesOpened: Math.max(0, Number(row.lockboxes_opened ?? 0)),
@@ -366,11 +377,21 @@ export class GameStore {
       ["bosses_sunk", "INTEGER NOT NULL DEFAULT 0"],
       ["visited_maps_json", `TEXT NOT NULL DEFAULT '["1-1"]'`],
       ["claimed_achievements_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["doubloons", "INTEGER NOT NULL DEFAULT 0"],
     ];
     for (const [col, def] of migrations) {
       if (!existing.has(col)) {
         this.db.exec(`ALTER TABLE captains ADD COLUMN ${col} ${def};`);
       }
+    }
+
+    const guildCols = this.db.prepare("PRAGMA table_info(guilds)").all() as Array<{ name: string }>;
+    const existingGuild = new Set(guildCols.map(c => c.name));
+    if (!existingGuild.has("treasury_gold")) {
+      this.db.exec("ALTER TABLE guilds ADD COLUMN treasury_gold INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!existingGuild.has("perk_level")) {
+      this.db.exec("ALTER TABLE guilds ADD COLUMN perk_level INTEGER NOT NULL DEFAULT 0;");
     }
   }
 
@@ -444,8 +465,18 @@ export class GameStore {
           "1-1",
           JSON.stringify(["ship_cutter"]),
           "ship_cutter",
-          JSON.stringify({ iron_six_pounder: 4, brass_twelve_pounder: 0 }),
-          JSON.stringify({ chain_shot: 0, incendiary_shot: 0, ap_shot: 0, barbed_harpoon: 0 }),
+          JSON.stringify({
+            iron_six_pounder: 4,
+            brass_twelve_pounder: 0,
+            admiralty_eighteen_pounder: 0,
+          }),
+          JSON.stringify({
+            chain_shot: 0,
+            grapeshot: 0,
+            incendiary_shot: 0,
+            ap_shot: 0,
+            barbed_harpoon: 0,
+          }),
           JSON.stringify([]),
           0,
           JSON.stringify([...STARTER_OWNED_EQUIPMENT]),
@@ -506,7 +537,7 @@ export class GameStore {
     const row = this.db
       .prepare(
         `SELECT a.id AS account_id, a.username, a.captain_name,
-                c.gold, c.xp, c.rank, c.kills, c.current_map_id,
+                c.gold, c.doubloons, c.xp, c.rank, c.kills, c.current_map_id,
                 c.owned_ships_json, c.active_ship_id,
                 c.cannons_json, c.ammo_json,
                 c.crew_json, c.marines, c.owned_equipment_json, c.equipment_json,
@@ -514,6 +545,7 @@ export class GameStore {
                 c.salvage_keys, c.lockboxes_opened, c.bosses_sunk,
                 c.visited_maps_json, c.claimed_achievements_json,
                 g.id AS guild_id, g.tag AS guild_tag, g.name AS guild_name,
+                g.perk_level AS guild_perk_level,
                 (SELECT COUNT(*) FROM private_messages pm
                  WHERE pm.recipient_account_id = a.id AND pm.read_at IS NULL) AS unread_messages
          FROM accounts a
@@ -530,17 +562,19 @@ export class GameStore {
     if (this.closed) return;
     const nextRank = rankForXp(snapshot.xp, snapshot.rank);
     const ammoJson = JSON.stringify({
-      chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot)),
-      incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot)),
+      chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot ?? 0)),
+      grapeshot: Math.max(0, Math.round(snapshot.ammo.grapeshot ?? 0)),
+      incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot ?? 0)),
       ap_shot: Math.max(0, Math.round(snapshot.ammo.ap_shot ?? 0)),
-      barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon)),
+      barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon ?? 0)),
     });
     const currentRow = this.db
       .prepare(
-        "SELECT salvage_keys, lockboxes_opened, bosses_sunk, visited_maps_json FROM captains WHERE account_id = ?",
+        "SELECT doubloons, salvage_keys, lockboxes_opened, bosses_sunk, visited_maps_json FROM captains WHERE account_id = ?",
       )
       .get(accountId) as
       | {
+          doubloons: number;
           salvage_keys: number;
           lockboxes_opened: number;
           bosses_sunk: number;
@@ -548,6 +582,10 @@ export class GameStore {
         }
       | undefined;
     if (!currentRow) return;
+    const nextDoubloons =
+      snapshot.doubloons !== undefined
+        ? Math.max(0, Math.round(snapshot.doubloons))
+        : currentRow.doubloons;
     const visited = new Set<MapId>(
       parseJson<string[]>(currentRow.visited_maps_json, ["1-1"]).filter(isValidMapId),
     );
@@ -571,13 +609,14 @@ export class GameStore {
       this.db
         .prepare(
           `UPDATE captains
-           SET gold = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?,
+           SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?,
                salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
                active_quest_json = ?
            WHERE account_id = ?`,
         )
         .run(
           Math.max(0, Math.round(snapshot.gold)),
+          nextDoubloons,
           Math.max(0, Math.round(snapshot.xp)),
           Math.max(1, nextRank),
           Math.max(0, Math.round(snapshot.kills)),
@@ -595,13 +634,14 @@ export class GameStore {
     this.db
       .prepare(
         `UPDATE captains
-         SET gold = ?, xp = ?, rank = ?, kills = ?, ammo_json = ?,
+         SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?, ammo_json = ?,
              salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
              active_quest_json = ?
          WHERE account_id = ?`,
       )
       .run(
         Math.max(0, Math.round(snapshot.gold)),
+        nextDoubloons,
         Math.max(0, Math.round(snapshot.xp)),
         Math.max(1, nextRank),
         Math.max(0, Math.round(snapshot.kills)),
@@ -685,7 +725,9 @@ export class GameStore {
       if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
       const hull = SHIP_HULLS[profile.activeShipId];
       const totalCannons =
-        (profile.cannons.iron_six_pounder ?? 0) + (profile.cannons.brass_twelve_pounder ?? 0);
+        (profile.cannons.iron_six_pounder ?? 0) +
+        (profile.cannons.brass_twelve_pounder ?? 0) +
+        (profile.cannons.admiralty_eighteen_pounder ?? 0);
       if (totalCannons >= hull.cannonSlots) {
         throw new StoreError(
           400,
@@ -693,16 +735,29 @@ export class GameStore {
           `Your ${hull.name} has all ${hull.cannonSlots} cannon slots filled.`,
         );
       }
-      if (profile.gold < spec.price) {
-        throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for a ${spec.name}.`);
-      }
       const nextCannons: Record<CannonId, number> = {
         ...profile.cannons,
         [spec.id]: (profile.cannons[spec.id] ?? 0) + 1,
       };
-      this.db
-        .prepare("UPDATE captains SET gold = ?, cannons_json = ? WHERE account_id = ?")
-        .run(profile.gold - spec.price, JSON.stringify(nextCannons), accountId);
+      if (spec.doubloonPrice && spec.doubloonPrice > 0) {
+        if (profile.doubloons < spec.doubloonPrice) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Not enough Doubloons for a ${spec.name} (${spec.doubloonPrice} Db).`,
+          );
+        }
+        this.db
+          .prepare("UPDATE captains SET doubloons = ?, cannons_json = ? WHERE account_id = ?")
+          .run(profile.doubloons - spec.doubloonPrice, JSON.stringify(nextCannons), accountId);
+      } else {
+        if (profile.gold < spec.price) {
+          throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for a ${spec.name}.`);
+        }
+        this.db
+          .prepare("UPDATE captains SET gold = ?, cannons_json = ? WHERE account_id = ?")
+          .run(profile.gold - spec.price, JSON.stringify(nextCannons), accountId);
+      }
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
@@ -714,6 +769,7 @@ export class GameStore {
   buyAmmo(accountId: string, ammoType: unknown): CaptainProfile {
     if (
       ammoType !== "chain_shot" &&
+      ammoType !== "grapeshot" &&
       ammoType !== "incendiary_shot" &&
       ammoType !== "ap_shot" &&
       ammoType !== "barbed_harpoon"
@@ -809,22 +865,47 @@ export class GameStore {
       if (profile.ownedEquipment.includes(spec.id)) {
         throw new StoreError(409, "ALREADY_OWNED", `You already own ${spec.name}.`);
       }
-      if (profile.gold < spec.price) {
-        throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name}.`);
-      }
       const ownedEquipment = [...profile.ownedEquipment, spec.id];
       const equipment: EquippedGear = { ...profile.equipment, [spec.slot]: spec.id };
-      this.db
-        .prepare(
-          "UPDATE captains SET gold = ?, owned_equipment_json = ?, equipment_json = ? WHERE account_id = ?",
-        )
-        .run(
-          profile.gold - spec.price,
-          JSON.stringify(ownedEquipment),
-          JSON.stringify(equipment),
+      if (spec.doubloonPrice && spec.doubloonPrice > 0) {
+        if (profile.doubloons < spec.doubloonPrice) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Not enough Doubloons for ${spec.name} (${spec.doubloonPrice} Db).`,
+          );
+        }
+        this.db
+          .prepare(
+            "UPDATE captains SET doubloons = ?, owned_equipment_json = ?, equipment_json = ? WHERE account_id = ?",
+          )
+          .run(
+            profile.doubloons - spec.doubloonPrice,
+            JSON.stringify(ownedEquipment),
+            JSON.stringify(equipment),
+            accountId,
+          );
+        this.insertLogbookRow(
           accountId,
+          "harbor",
+          `Acquired ${spec.name} for ${spec.doubloonPrice} Doubloons.`,
         );
-      this.insertLogbookRow(accountId, "harbor", `Acquired ${spec.name} for ${spec.price}g.`);
+      } else {
+        if (profile.gold < spec.price) {
+          throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name}.`);
+        }
+        this.db
+          .prepare(
+            "UPDATE captains SET gold = ?, owned_equipment_json = ?, equipment_json = ? WHERE account_id = ?",
+          )
+          .run(
+            profile.gold - spec.price,
+            JSON.stringify(ownedEquipment),
+            JSON.stringify(equipment),
+            accountId,
+          );
+        this.insertLogbookRow(accountId, "harbor", `Acquired ${spec.name} for ${spec.price}g.`);
+      }
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
@@ -1196,7 +1277,7 @@ export class GameStore {
   listGuilds(): GuildListItem[] {
     const rows = this.db
       .prepare(
-        `SELECT g.id, g.name, g.tag, g.motto,
+        `SELECT g.id, g.name, g.tag, g.motto, g.treasury_gold, g.perk_level,
                 COUNT(DISTINCT gm.account_id) AS member_count,
                 COUNT(DISTINCT t.id) AS territories_held
          FROM guilds g
@@ -1210,6 +1291,8 @@ export class GameStore {
       name: string;
       tag: string;
       motto: string;
+      treasury_gold: number;
+      perk_level: number;
       member_count: number;
       territories_held: number;
     }>;
@@ -1218,6 +1301,8 @@ export class GameStore {
       name: r.name,
       tag: r.tag,
       motto: r.motto,
+      treasuryGold: Math.max(0, Number(r.treasury_gold ?? 0)),
+      perkLevel: Math.max(0, Math.min(3, Number(r.perk_level ?? 0))),
       memberCount: Number(r.member_count),
       territoriesHeld: Number(r.territories_held),
     }));
@@ -1226,7 +1311,7 @@ export class GameStore {
   getGuildById(guildId: string): GuildInfo | null {
     const row = this.db
       .prepare(
-        `SELECT g.id, g.name, g.tag, g.motto, g.leader_account_id,
+        `SELECT g.id, g.name, g.tag, g.motto, g.leader_account_id, g.treasury_gold, g.perk_level,
                 (SELECT COUNT(*) FROM territories t WHERE t.owner_guild_id = g.id) AS territories_held
          FROM guilds g
          WHERE g.id = ?`,
@@ -1238,6 +1323,8 @@ export class GameStore {
           tag: string;
           motto: string;
           leader_account_id: string;
+          treasury_gold: number;
+          perk_level: number;
           territories_held: number;
         }
       | undefined;
@@ -1273,10 +1360,109 @@ export class GameStore {
       tag: row.tag,
       motto: row.motto,
       leaderAccountId: row.leader_account_id,
+      treasuryGold: Math.max(0, Number(row.treasury_gold ?? 0)),
+      perkLevel: Math.max(0, Math.min(3, Number(row.perk_level ?? 0))),
       memberCount: members.length,
       territoriesHeld: Number(row.territories_held),
       members,
     };
+  }
+
+  donateToGuild(
+    accountId: string,
+    rawPayload: unknown,
+  ): { profile: CaptainProfile; guild: GuildInfo } {
+    const parsed = validateGuildDonate(rawPayload);
+    if (!parsed) {
+      throw new StoreError(
+        400,
+        "INVALID_DONATION",
+        "Donate an integer amount between 25g and 1000g.",
+      );
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (!profile.guildId) {
+        throw new StoreError(400, "NOT_IN_GUILD", "Join or found a Battalion first.");
+      }
+      if (profile.gold < parsed.amount) {
+        throw new StoreError(
+          400,
+          "INSUFFICIENT_GOLD",
+          `Not enough Gold to donate ${parsed.amount}g.`,
+        );
+      }
+      this.db
+        .prepare("UPDATE captains SET gold = ? WHERE account_id = ?")
+        .run(profile.gold - parsed.amount, accountId);
+      this.db
+        .prepare("UPDATE guilds SET treasury_gold = treasury_gold + ? WHERE id = ?")
+        .run(parsed.amount, profile.guildId);
+      this.insertLogbookRow(
+        accountId,
+        "guild",
+        `Donated ${parsed.amount}g to Battalion [${profile.guildTag}] treasury.`,
+      );
+      this.db.exec("COMMIT");
+      return {
+        profile: this.getProfile(accountId)!,
+        guild: this.getGuildById(profile.guildId)!,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  upgradeGuildDoctrine(accountId: string): { profile: CaptainProfile; guild: GuildInfo } {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (!profile.guildId) {
+        throw new StoreError(400, "NOT_IN_GUILD", "You are not in a Battalion.");
+      }
+      const guild = this.getGuildById(profile.guildId);
+      if (!guild) throw new StoreError(404, "NOT_FOUND", "Battalion not found.");
+      if (guild.leaderAccountId !== accountId) {
+        throw new StoreError(
+          403,
+          "LEADER_ONLY",
+          "Only the Battalion Commander can upgrade Fleet Doctrine.",
+        );
+      }
+      const nextTier = GUILD_DOCTRINE_TIERS.find(t => t.level === guild.perkLevel + 1);
+      if (!nextTier) {
+        throw new StoreError(400, "MAX_TIER", "Fleet Doctrine is already at maximum level.");
+      }
+      if (guild.treasuryGold < nextTier.cost) {
+        throw new StoreError(
+          400,
+          "INSUFFICIENT_TREASURY",
+          `Battalion treasury needs ${nextTier.cost}g for ${nextTier.label}.`,
+        );
+      }
+      this.db
+        .prepare(
+          "UPDATE guilds SET treasury_gold = treasury_gold - ?, perk_level = ? WHERE id = ?",
+        )
+        .run(nextTier.cost, nextTier.level, guild.id);
+      this.insertLogbookRow(
+        accountId,
+        "guild",
+        `Upgraded [${guild.tag}] to ${nextTier.label} (${nextTier.bonusText}).`,
+      );
+      this.db.exec("COMMIT");
+      return {
+        profile: this.getProfile(accountId)!,
+        guild: this.getGuildById(guild.id)!,
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   joinGuild(
@@ -1635,20 +1821,25 @@ export class GameStore {
         throw new StoreError(409, "ALREADY_CLAIMED", `${spec.title} has already been claimed.`);
       }
       const nextGold = profile.gold + spec.rewardGold;
+      const nextDoubloons = profile.doubloons + (spec.rewardDoubloons ?? 0);
       const nextXp = profile.xp + spec.rewardXp;
       const nextRank = rankForXp(nextXp, profile.rank);
       const claimed = [...profile.claimedAchievements, id];
       this.db
         .prepare(
           `UPDATE captains
-           SET gold = ?, xp = ?, rank = ?, claimed_achievements_json = ?
+           SET gold = ?, doubloons = ?, xp = ?, rank = ?, claimed_achievements_json = ?
            WHERE account_id = ?`,
         )
-        .run(nextGold, nextXp, nextRank, JSON.stringify(claimed), accountId);
+        .run(nextGold, nextDoubloons, nextXp, nextRank, JSON.stringify(claimed), accountId);
+      const dbText =
+        spec.rewardDoubloons && spec.rewardDoubloons > 0
+          ? `, +${spec.rewardDoubloons} Db`
+          : "";
       this.insertLogbookRow(
         accountId,
         "harbor",
-        `Claimed commendation "${spec.title}" (+${spec.rewardGold}g, +${spec.rewardXp} XP).`,
+        `Claimed commendation "${spec.title}" (+${spec.rewardGold}g${dbText}, +${spec.rewardXp} XP).`,
       );
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;

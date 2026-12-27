@@ -46,6 +46,7 @@ interface Captain extends Point {
   hp: number;
   maxHp: number;
   gold: number;
+  doubloons: number;
   xp: number;
   rank: number;
   kills: number;
@@ -55,6 +56,7 @@ interface Captain extends Point {
   ammoType: string;
   harpoonType: string;
   chainShotCount: number;
+  grapeshotCount: number;
   incendiaryShotCount: number;
   apShotCount: number;
   barbedHarpoonCount: number;
@@ -207,6 +209,7 @@ export function App() {
               hp: ship.hp,
               maxHp: ship.maxHp,
               gold: ship.gold,
+              doubloons: ship.doubloons ?? 0,
               xp: ship.xp,
               rank: ship.rank,
               kills: ship.kills,
@@ -216,6 +219,7 @@ export function App() {
               ammoType: ship.ammoType,
               harpoonType: ship.harpoonType,
               chainShotCount: ship.chainShotCount,
+              grapeshotCount: ship.grapeshotCount ?? 0,
               incendiaryShotCount: ship.incendiaryShotCount,
               apShotCount: ship.apShotCount ?? 0,
               barbedHarpoonCount: ship.barbedHarpoonCount,
@@ -845,12 +849,20 @@ export function App() {
                       <div className="ammo-switcher" aria-label="Ammunition selection">
                         <span className="ammo-label">Ammo:</span>
                         {(
-                          ["round_shot", "chain_shot", "incendiary_shot", "ap_shot"] as AmmoTypeId[]
+                          [
+                            "round_shot",
+                            "chain_shot",
+                            "grapeshot",
+                            "incendiary_shot",
+                            "ap_shot",
+                          ] as AmmoTypeId[]
                         ).map(ammoId => {
-                            const spec = AMMO_CATALOG[ammoId];
-                            const stock =
-                              ammoId === "chain_shot"
-                                ? own.chainShotCount
+                          const spec = AMMO_CATALOG[ammoId];
+                          const stock =
+                            ammoId === "chain_shot"
+                              ? own.chainShotCount
+                              : ammoId === "grapeshot"
+                                ? own.grapeshotCount
                                 : ammoId === "incendiary_shot"
                                   ? own.incendiaryShotCount
                                   : ammoId === "ap_shot"
@@ -934,8 +946,10 @@ export function App() {
                       <dd id="own-rank">{own ? `${own.rank} (${rankTitle(own.rank)})` : "—"}</dd>
                     </div>
                     <div>
-                      <dt>Gold · XP</dt>
-                      <dd id="own-loot">{own ? `${own.gold}g · ${own.xp} XP` : "—"}</dd>
+                      <dt>Treasury · XP</dt>
+                      <dd id="own-loot">
+                        {own ? `${own.gold}g · ${own.doubloons} Db · ${own.xp} XP` : "—"}
+                      </dd>
                     </div>
                     <div>
                       <dt>Kills</dt>

@@ -397,6 +397,7 @@ export function canBoardTarget(
   marines: number,
   islands: readonly IslandObstacle[],
   pvpAllowed: boolean,
+  weakenedForBoarding = false,
 ): { ok: true; distance: number } | { ok: false; reason: BoardBlockReason } {
   if (targetKind === "monster") {
     return { ok: false, reason: "WRONG_TARGET" };
@@ -410,7 +411,8 @@ export function canBoardTarget(
   if (marines < COMBAT.boardingMinMarines) {
     return { ok: false, reason: "NEED_MARINES" };
   }
-  if (targetMaxHp <= 0 || targetHp > targetMaxHp * COMBAT.boardingMaxTargetHpRatio) {
+  const threshold = weakenedForBoarding ? 0.65 : COMBAT.boardingMaxTargetHpRatio;
+  if (targetMaxHp <= 0 || targetHp > targetMaxHp * threshold) {
     return { ok: false, reason: "TARGET_TOO_STRONG" };
   }
   const distance = Math.hypot(targetPos.x - attackerPos.x, targetPos.y - attackerPos.y);
@@ -471,11 +473,20 @@ export type CombatEvent =
       targetId: string;
     }
   | {
+      type: "burn";
+      x: number;
+      y: number;
+      damage: number;
+      sunk: boolean;
+      targetId: string;
+    }
+  | {
       type: "loot";
       x: number;
       y: number;
       gold: number;
       xp: number;
+      doubloons?: number;
       sessionId: string;
       kind: "drift" | "wreck" | "bounty" | "lockbox";
     }

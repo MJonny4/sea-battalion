@@ -8,15 +8,24 @@ export type ShipHullId =
   | "ship_frigate"
   | "ship_manowar"
   | "ship_dreadnought";
-export type CannonId = "iron_six_pounder" | "brass_twelve_pounder";
+export type CannonId =
+  | "iron_six_pounder"
+  | "brass_twelve_pounder"
+  | "admiralty_eighteen_pounder";
 export type AmmoTypeId =
   | "round_shot"
   | "chain_shot"
+  | "grapeshot"
   | "incendiary_shot"
   | "ap_shot"
   | "bronze_harpoon"
   | "barbed_harpoon";
-export type LimitedAmmoId = "chain_shot" | "incendiary_shot" | "ap_shot" | "barbed_harpoon";
+export type LimitedAmmoId =
+  | "chain_shot"
+  | "grapeshot"
+  | "incendiary_shot"
+  | "ap_shot"
+  | "barbed_harpoon";
 export type QuestId =
   | "trial_mate"
   | "bounty_kelp"
@@ -39,7 +48,8 @@ export type EquipmentId =
   | "iron_bulkheads"
   | "none"
   | "gilded_albatross"
-  | "iron_kraken_prow";
+  | "iron_kraken_prow"
+  | "gilded_phoenix";
 
 export interface ShipHullSpec {
   id: ShipHullId;
@@ -115,6 +125,7 @@ export interface CannonSpec {
   id: CannonId;
   name: string;
   price: number;
+  doubloonPrice?: number;
   damagePerCannon: number;
   description: string;
 }
@@ -134,6 +145,14 @@ export const CANNON_CATALOG: Record<CannonId, CannonSpec> = {
     damagePerCannon: 7,
     description: "Heavy naval-brass ordnance delivering high-impact salvos.",
   },
+  admiralty_eighteen_pounder: {
+    id: "admiralty_eighteen_pounder",
+    name: "18-Pounder Admiralty Demi-Cannon",
+    price: 0,
+    doubloonPrice: 45,
+    damagePerCannon: 10,
+    description: "Rare Admiralty ordnance forged for Doubloons; deals heavy broadside damage.",
+  },
 };
 
 export interface AmmoSpec {
@@ -145,6 +164,11 @@ export interface AmmoSpec {
   damageMultiplier: number;
   slowFactor?: number;
   slowMs?: number;
+  burnDamage?: number;
+  burnTicks?: number;
+  burnIntervalMs?: number;
+  stripsMarines?: number;
+  weakenBoardingMs?: number;
   description: string;
 }
 
@@ -169,6 +193,17 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     slowMs: 4000,
     description: "Shreds enemy rigging, slowing speed by 30% for 4 seconds.",
   },
+  grapeshot: {
+    id: "grapeshot",
+    name: "Grapeshot",
+    kind: "cannon",
+    bundleSize: 25,
+    price: 20,
+    damageMultiplier: 0.75,
+    stripsMarines: 1,
+    weakenBoardingMs: 6000,
+    description: "Scatters enemy decks: strips 1 marine in PvP and opens NPC boarding at 65% HP for 6s.",
+  },
   incendiary_shot: {
     id: "incendiary_shot",
     name: "Incendiary Shot",
@@ -176,7 +211,10 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     bundleSize: 25,
     price: 30,
     damageMultiplier: 1.35,
-    description: "Heated pitch shot dealing 35% bonus hull damage.",
+    burnDamage: 10,
+    burnTicks: 3,
+    burnIntervalMs: 1500,
+    description: "Heated pitch shot dealing 35% bonus damage plus 3 × 10 burn damage over time.",
   },
   ap_shot: {
     id: "ap_shot",
@@ -257,6 +295,7 @@ export interface EquipmentSpec {
   slot: EquipmentSlot;
   name: string;
   price: number;
+  doubloonPrice?: number;
   bonusHp: number;
   bonusSpeed: number;
   speedMultiplier: number;
@@ -374,6 +413,20 @@ export const EQUIPMENT_CATALOG: Record<EquipmentId, EquipmentSpec> = {
     xpMultiplier: 1,
     description: "Heavy prow ram adding +8 cannon damage and +30 max HP.",
   },
+  gilded_phoenix: {
+    id: "gilded_phoenix",
+    slot: "figurehead",
+    name: "Sovereign Gilded Phoenix",
+    price: 0,
+    doubloonPrice: 60,
+    bonusHp: 50,
+    bonusSpeed: 0,
+    speedMultiplier: 1.05,
+    bonusCannonDamage: 10,
+    xpMultiplier: 1.15,
+    description:
+      "Prestigious Doubloon figurehead granting +50 HP, +10 cannon damage, +5% speed, and +15% XP.",
+  },
 };
 
 export interface RankSpec {
@@ -488,6 +541,7 @@ export interface CaptainProfile {
   username: string;
   captainName: string;
   gold: number;
+  doubloons: number;
   xp: number;
   rank: number;
   kills: number;
@@ -505,6 +559,7 @@ export interface CaptainProfile {
   guildId: string | null;
   guildTag: string | null;
   guildName: string | null;
+  guildPerkLevel: number;
   unreadMessages: number;
   salvageKeys: number;
   lockboxesOpened: number;
@@ -528,15 +583,17 @@ export interface ComputedShipStats {
 }
 
 export function computeShipStats(
-  profile: Pick<CaptainProfile, "activeShipId" | "cannons"> &
-    Partial<Pick<CaptainProfile, "crew" | "marines" | "equipment">>,
+  profile: { activeShipId: ShipHullId; cannons: Partial<Record<CannonId, number>> } &
+    Partial<Pick<CaptainProfile, "crew" | "marines" | "equipment" | "guildPerkLevel">>,
 ): ComputedShipStats {
   const hull = SHIP_HULLS[profile.activeShipId] ?? SHIP_HULLS.ship_cutter;
   const ironCount = Math.max(0, profile.cannons.iron_six_pounder ?? 0);
   const brassCount = Math.max(0, profile.cannons.brass_twelve_pounder ?? 0);
+  const admiraltyCount = Math.max(0, profile.cannons.admiralty_eighteen_pounder ?? 0);
 
-  const fittedBrass = Math.min(hull.cannonSlots, brassCount);
-  const fittedIron = Math.min(hull.cannonSlots - fittedBrass, ironCount);
+  const fittedAdmiralty = Math.min(hull.cannonSlots, admiraltyCount);
+  const fittedBrass = Math.min(hull.cannonSlots - fittedAdmiralty, brassCount);
+  const fittedIron = Math.min(hull.cannonSlots - fittedAdmiralty - fittedBrass, ironCount);
 
   const eq = profile.equipment ?? STARTER_EQUIPMENT;
   const sails = EQUIPMENT_CATALOG[eq.sails] ?? EQUIPMENT_CATALOG.canvas_sails;
@@ -544,9 +601,12 @@ export function computeShipStats(
   const figurehead = EQUIPMENT_CATALOG[eq.figurehead] ?? EQUIPMENT_CATALOG.none;
 
   const crewSet = new Set(profile.crew ?? []);
+  const perkLevel = Math.max(0, Math.min(3, Math.floor(profile.guildPerkLevel ?? 0)));
+  const doctrineMult = 1 + perkLevel * 0.05;
 
   const cannonDamage =
     8 +
+    fittedAdmiralty * CANNON_CATALOG.admiralty_eighteen_pounder.damagePerCannon +
     fittedBrass * CANNON_CATALOG.brass_twelve_pounder.damagePerCannon +
     fittedIron * CANNON_CATALOG.iron_six_pounder.damagePerCannon +
     sails.bonusCannonDamage +
@@ -558,6 +618,7 @@ export function computeShipStats(
   const baseSpeed = hull.speed + sails.bonusSpeed + plating.bonusSpeed + figurehead.bonusSpeed;
   const speedMult =
     (crewSet.has("navigator") ? 1.12 : 1) *
+    doctrineMult *
     sails.speedMultiplier *
     plating.speedMultiplier *
     figurehead.speedMultiplier;
@@ -565,9 +626,10 @@ export function computeShipStats(
   const cannonReloadMs = crewSet.has("cannoneer")
     ? Math.round(COMBAT.cannonReloadMs * 0.85)
     : COMBAT.cannonReloadMs;
-  const repairPerSecond = crewSet.has("surgeon")
-    ? Math.round(COMBAT.repairPerSecond * 1.45)
+  const baseRepair = crewSet.has("surgeon")
+    ? COMBAT.repairPerSecond * 1.45
     : COMBAT.repairPerSecond;
+  const repairPerSecond = Math.round(baseRepair * doctrineMult);
   const goldMultiplier = crewSet.has("quartermaster") ? 1.25 : 1;
   const xpMultiplier = sails.xpMultiplier * plating.xpMultiplier * figurehead.xpMultiplier;
 
@@ -581,7 +643,7 @@ export function computeShipStats(
     goldMultiplier,
     xpMultiplier,
     marines: Math.max(0, profile.marines ?? 0),
-    cannonCount: fittedBrass + fittedIron,
+    cannonCount: fittedAdmiralty + fittedBrass + fittedIron,
     cannonSlots: hull.cannonSlots,
   };
 }

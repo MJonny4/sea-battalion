@@ -21,6 +21,12 @@ export const EVENT_BOSS = {
   respawnIntervalMs: 90_000,
 } as const;
 
+export const GUILD_DOCTRINE_TIERS = [
+  { level: 1, cost: 200, label: "Fleet Doctrine I", bonusText: "+5% speed & +5% repair" },
+  { level: 2, cost: 500, label: "Fleet Doctrine II", bonusText: "+10% speed & +10% repair" },
+  { level: 3, cost: 1000, label: "Fleet Doctrine III", bonusText: "+15% speed & +15% repair" },
+] as const;
+
 export type ChatChannel = "sector" | "global";
 
 export interface ChatMessage {
@@ -76,6 +82,8 @@ export interface GuildInfo {
   tag: string;
   motto: string;
   leaderAccountId: string;
+  treasuryGold: number;
+  perkLevel: number;
   memberCount: number;
   territoriesHeld: number;
   members: GuildMemberSummary[];
@@ -86,6 +94,8 @@ export interface GuildListItem {
   name: string;
   tag: string;
   motto: string;
+  treasuryGold: number;
+  perkLevel: number;
   memberCount: number;
   territoriesHeld: number;
 }
@@ -213,4 +223,14 @@ export function validatePrivateMessage(
   const body = stripControlCharsKeepNewlines(input.body).replace(/\r\n/g, "\n").trim();
   if (body.length < 1 || body.length > SOCIAL.messageBodyMax) return null;
   return { recipient, subject, body };
+}
+
+export function validateGuildDonate(value: unknown): { amount: number } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const input = value as Record<string, unknown>;
+  const keys = Object.keys(input);
+  if (keys.length !== 1 || keys[0] !== "amount") return null;
+  if (typeof input.amount !== "number" || !Number.isInteger(input.amount)) return null;
+  if (input.amount < 25 || input.amount > 1000) return null;
+  return { amount: input.amount };
 }

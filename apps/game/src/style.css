@@ -245,11 +245,19 @@ main {
   display: grid;
   place-items: center;
   background: #09213c;
-  color: rgba(230, 242, 255, 0.72);
+  color: rgba(230, 242, 255, 0.78);
   font-size: 11px;
+  border: 0;
+  padding: 0;
   border-right: 1px solid rgba(130, 175, 210, 0.42);
   border-bottom: 1px solid rgba(130, 175, 210, 0.42);
   user-select: none;
+  cursor: pointer;
+}
+
+.chart-ruler-corner:hover {
+  background: #174978;
+  color: #ffe599;
 }
 
 .chart-ruler-top {
@@ -260,6 +268,11 @@ main {
   min-width: 0;
   overflow: hidden;
   background: #09213c;
+  cursor: n-resize;
+}
+
+.chart-ruler-top:hover {
+  filter: brightness(1.22);
 }
 
 .chart-ruler-left {
@@ -270,6 +283,11 @@ main {
   min-height: 0;
   overflow: hidden;
   background: #09213c;
+  cursor: w-resize;
+}
+
+.chart-ruler-left:hover {
+  filter: brightness(1.22);
 }
 
 .ruler-canvas {
@@ -3165,6 +3183,72 @@ footer {
 .frame-corner--br {
   bottom: -12px;
   right: -12px;
+}
+
+/* Transparent hover-brightening camera pan strips & corner zones */
+.chart-pan-edge,
+.chart-pan-corner {
+  position: absolute;
+  z-index: 8;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: rgba(9, 33, 60, 0.24);
+  cursor: pointer;
+}
+
+.chart-pan-edge:hover,
+.chart-pan-corner:hover {
+  background: rgba(22, 68, 112, 0.58);
+}
+
+.chart-pan-edge--east {
+  top: 26px;
+  right: 0;
+  bottom: 26px;
+  width: 24px;
+  border-left: 1px solid rgba(155, 200, 235, 0.24);
+  cursor: e-resize;
+}
+
+.chart-pan-edge--south {
+  left: 26px;
+  right: 26px;
+  bottom: 0;
+  height: 22px;
+  border-top: 1px solid rgba(155, 200, 235, 0.24);
+  cursor: s-resize;
+}
+
+.chart-pan-corner {
+  width: 26px;
+  height: 26px;
+  z-index: 9;
+  border: 1px solid rgba(155, 200, 235, 0.24);
+}
+
+.chart-pan-corner--nw {
+  top: 0;
+  left: 0;
+  cursor: nw-resize;
+}
+
+.chart-pan-corner--ne {
+  top: 0;
+  right: 0;
+  cursor: ne-resize;
+}
+
+.chart-pan-corner--sw {
+  bottom: 0;
+  left: 0;
+  cursor: sw-resize;
+}
+
+.chart-pan-corner--se {
+  bottom: 0;
+  right: 0;
+  cursor: se-resize;
 }
 
 @media (max-width: 960px) {

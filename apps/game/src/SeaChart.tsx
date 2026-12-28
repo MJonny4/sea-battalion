@@ -20,9 +20,9 @@ import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
 import { seaAudio } from "./audio";
 import type { GameRoom } from "./App";
 
-const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 2.6;
-const ZOOM_STEP = 0.25;
+const MIN_ZOOM = 0.78;
+const MAX_ZOOM = 2.0;
+const ZOOM_STEP = 0.2;
 const WAKE_POOL_SIZE = 160;
 const WAKE_LIFETIME = 1.4;
 const GLITTER_POOL_SIZE = 48;
@@ -71,6 +71,7 @@ interface ShipView {
   lastMaxVp: number;
   name: string;
   guildTag: string;
+  spawnAge: number;
 }
 
 interface TowerView {
@@ -115,6 +116,7 @@ interface NpcView {
   fireTimer: number;
   lastHp: number;
   lastMaxHp: number;
+  spawnAge: number;
 }
 
 interface MonsterView {
@@ -135,6 +137,7 @@ interface MonsterView {
   yaw: number;
   lastHp: number;
   lastMaxHp: number;
+  spawnAge: number;
 }
 
 interface WakePuff {
@@ -215,87 +218,80 @@ interface FloatingPopup {
 
 function createWaterTextures(): {
   colorMap: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
 } {
-  const size = 256;
+  const size = 512;
 
-  // Classic rich marine-blue base wave texture (deep troughs + subtle bright sunlit ripples)
+  // Seamless deep marine-navy ocean albedo with layered swell troughs & subtle sunlit glints
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = size;
   colorCanvas.height = size;
   const cctx = colorCanvas.getContext("2d")!;
-  cctx.fillStyle = "#b8cee0";
-  cctx.fillRect(0, 0, size, size);
+  const cimg = cctx.createImageData(size, size);
 
-  for (let y = 0; y < size; y++) {
-    const ny = (y / size) * Math.PI * 2;
-    for (let x = 0; x < size; x += 2) {
-      const nx = (x / size) * Math.PI * 2;
-      const swell =
-        Math.sin(ny * 2 + Math.sin(nx) * 0.9) * 0.36 +
-        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.7) * 0.24 +
-        Math.sin(ny * 3 - Math.cos(nx * 2) * 0.55) * 0.2 +
-        Math.cos(nx * 4 + ny * 3) * 0.14 +
-        Math.sin(nx * 7 - ny * 5) * 0.08;
-      const crest = Math.max(0, Math.sin(nx * 5 - ny * 4 + swell * 1.6)) * 18;
-      const r = Math.max(125, Math.min(230, Math.round(168 + swell * 32 + crest * 0.7)));
-      const g = Math.max(150, Math.min(242, Math.round(192 + swell * 30 + crest * 0.9)));
-      const b = Math.max(185, Math.min(255, Math.round(220 + swell * 26 + crest)));
-      cctx.fillStyle = `rgb(${r},${g},${b})`;
-      cctx.fillRect(x, y, 2, 1);
-    }
-  }
-
-  cctx.strokeStyle = "rgba(215, 240, 255, 0.22)";
-  cctx.lineWidth = 1.4;
-  for (let i = 0; i < 24; i++) {
-    const cx = (i * 53) % size;
-    const cy = (i * 89) % size;
-    const w = 16 + (i % 4) * 8;
-    for (const ox of [-size, 0, size]) {
-      cctx.beginPath();
-      cctx.moveTo(cx + ox, cy);
-      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3.0, cx + ox + w, cy);
-      cctx.stroke();
-    }
-  }
-
-  const colorMap = new THREE.CanvasTexture(colorCanvas);
-  colorMap.colorSpace = THREE.SRGBColorSpace;
-  colorMap.wrapS = THREE.RepeatWrapping;
-  colorMap.wrapT = THREE.RepeatWrapping;
-  colorMap.repeat.set(14, 11);
-
-  const bumpCanvas = document.createElement("canvas");
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bctx = bumpCanvas.getContext("2d")!;
-  const img = bctx.createImageData(size, size);
+  const heights = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     const ny = (y / size) * Math.PI * 2;
     for (let x = 0; x < size; x++) {
       const nx = (x / size) * Math.PI * 2;
       const h =
-        Math.sin(nx * 3 + ny * 2) * 0.36 +
-        Math.cos(nx * 2 - ny * 4) * 0.34 +
-        Math.sin(nx * 5 + ny * 3) * 0.22 +
-        Math.cos(nx * 8 - ny * 6) * 0.1;
-      const v = Math.max(0, Math.min(255, Math.round(128 + h * 98)));
+        Math.sin(ny * 2 + Math.sin(nx) * 0.9) * 0.34 +
+        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.7) * 0.24 +
+        Math.sin(ny * 4 - Math.cos(nx * 2) * 0.55) * 0.19 +
+        Math.cos(nx * 5 + ny * 3) * 0.13 +
+        Math.sin(nx * 9 - ny * 7) * 0.08 +
+        Math.cos(nx * 14 + ny * 11) * 0.05;
+      heights[y * size + x] = h;
+      const crest = Math.max(0, Math.sin(nx * 6 - ny * 5 + h * 1.9)) * 0.18;
+      const r = Math.max(10, Math.min(80, Math.round(24 + h * 18 + crest * 54)));
+      const g = Math.max(38, Math.min(138, Math.round(70 + h * 28 + crest * 76)));
+      const b = Math.max(76, Math.min(182, Math.round(118 + h * 34 + crest * 88)));
       const idx = (y * size + x) * 4;
-      img.data[idx] = v;
-      img.data[idx + 1] = v;
-      img.data[idx + 2] = v;
-      img.data[idx + 3] = 255;
+      cimg.data[idx] = r;
+      cimg.data[idx + 1] = g;
+      cimg.data[idx + 2] = b;
+      cimg.data[idx + 3] = 255;
     }
   }
-  bctx.putImageData(img, 0, 0);
+  cctx.putImageData(cimg, 0, 0);
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(6, 4);
+  const colorMap = new THREE.CanvasTexture(colorCanvas);
+  colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.wrapS = THREE.RepeatWrapping;
+  colorMap.wrapT = THREE.RepeatWrapping;
+  colorMap.repeat.set(42, 42);
 
-  return { colorMap, bumpMap };
+  // Seamless tangent-space normal map from wave height gradients
+  const normCanvas = document.createElement("canvas");
+  normCanvas.width = size;
+  normCanvas.height = size;
+  const nctx = normCanvas.getContext("2d")!;
+  const nimg = nctx.createImageData(size, size);
+  const strength = 2.6;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+      const invLen = 1 / Math.hypot(dx, dy, 1);
+      const idx = (y * size + x) * 4;
+      nimg.data[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      nimg.data[idx + 1] = Math.round((dy * invLen * 0.5 + 0.5) * 255);
+      nimg.data[idx + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+      nimg.data[idx + 3] = 255;
+    }
+  }
+  nctx.putImageData(nimg, 0, 0);
+
+  const normalMap = new THREE.CanvasTexture(normCanvas);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(34, 34);
+
+  return { colorMap, normalMap };
 }
 
 function createShipShadowTexture(): THREE.CanvasTexture {
@@ -527,10 +523,10 @@ const HOTKEY_AMMO: readonly AmmoTypeId[] = [
   "copper_harpoon",
   "barbed_harpoon",
 ];
-const RULER_CELL_SIZE = 60;
+const RULER_CELL_SIZE = 100;
 
 function formatRowLabel(index: number): string {
-  const clamped = Math.max(0, Math.min(51, index));
+  const clamped = Math.max(0, Math.min(77, index));
   const first = String.fromCharCode(65 + Math.floor(clamped / 26));
   const second = String.fromCharCode(65 + (clamped % 26));
   return `${first}${second}`;
@@ -589,6 +585,8 @@ export function SeaChart({
   const lastKey = useRef(0);
   const targetZoomRef = useRef(clampedInitialZoom);
   const minZoomRef = useRef(MIN_ZOOM);
+  const panDirRef = useRef({ x: 0, z: 0 });
+  const freeCameraRef = useRef({ active: false, x: 840, z: 1380 });
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoomLabel, setZoomLabel] = useState(`${clampedInitialZoom.toFixed(1)}×`);
@@ -599,6 +597,22 @@ export function SeaChart({
     const clamped = next <= floor ? floor : Math.max(floor, Math.min(MAX_ZOOM, rounded));
     targetZoomRef.current = clamped;
     setZoomLabel(`${clamped.toFixed(1)}×`);
+  }
+
+  function startPan(dx: number, dz: number) {
+    freeCameraRef.current.active = true;
+    freeCameraRef.current.x = Math.max(0, Math.min(SEA.width, freeCameraRef.current.x + dx * 220));
+    freeCameraRef.current.z = Math.max(0, Math.min(SEA.height, freeCameraRef.current.z + dz * 220));
+    panDirRef.current = { x: dx, z: dz };
+  }
+
+  function stopPan() {
+    panDirRef.current = { x: 0, z: 0 };
+  }
+
+  function recenterCamera() {
+    panDirRef.current = { x: 0, z: 0 };
+    freeCameraRef.current.active = false;
   }
 
   useEffect(() => {
@@ -620,9 +634,81 @@ export function SeaChart({
     renderer.setClearColor(0x092440);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.04;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.setAttribute("aria-hidden", "true");
     target.append(renderer.domElement);
+    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+    // Shared GPU Fog-of-War uniforms (vibrant inside ship vision, cool grey-blue outside)
+    const fowUniforms = {
+      uVisionPos: { value: new THREE.Vector3(840, 0, 1380) },
+      uVisionRadius: { value: 520 },
+    };
+
+    function applyFogOfWarShader(mat: THREE.Material): void {
+      if (!(mat instanceof THREE.MeshStandardMaterial) && !(mat instanceof THREE.MeshBasicMaterial)) {
+        return;
+      }
+      if (mat.userData.fowApplied) return;
+      mat.userData.fowApplied = true;
+      const prevKey = mat.customProgramCacheKey?.() ?? "";
+      mat.customProgramCacheKey = () => `${prevKey}_fow`;
+      mat.onBeforeCompile = shader => {
+        shader.uniforms.uVisionPos = fowUniforms.uVisionPos;
+        shader.uniforms.uVisionRadius = fowUniforms.uVisionRadius;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nvarying vec3 vFowWorldPos;",
+          )
+          .replace(
+            "#include <worldpos_vertex>",
+            "#include <worldpos_vertex>\nvFowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nuniform vec3 uVisionPos;\nuniform float uVisionRadius;\nvarying vec3 vFowWorldPos;",
+          )
+          .replace(
+            "#include <dithering_fragment>",
+            `float fowDist = length(vFowWorldPos.xz - uVisionPos.xz);
+float fowMask = smoothstep(uVisionRadius - 75.0, uVisionRadius + 95.0, fowDist);
+float fowLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+vec3 fowMuted = vec3(fowLuma) * vec3(0.56, 0.66, 0.78);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
+#include <dithering_fragment>`,
+          );
+      };
+      mat.needsUpdate = true;
+    }
+
+    function enhanceModelForGpu(root: THREE.Object3D, withFog: boolean): THREE.Material[] {
+      const clonedMats: THREE.Material[] = [];
+      root.traverse(child => {
+        if (!(child instanceof THREE.Mesh)) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        const nextMats = mats.map(src => {
+          const mat = withFog ? src.clone() : src;
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (mat.map) mat.map.anisotropy = maxAnisotropy;
+            if (mat.normalMap) mat.normalMap.anisotropy = maxAnisotropy;
+            if (mat.roughnessMap) mat.roughnessMap.anisotropy = maxAnisotropy;
+          }
+          if (withFog) {
+            applyFogOfWarShader(mat);
+            clonedMats.push(mat);
+          }
+          return mat;
+        });
+        child.material = Array.isArray(child.material) ? nextMats : nextMats[0];
+      });
+      return clonedMats;
+    }
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x092440);
@@ -654,22 +740,32 @@ export function SeaChart({
     const camHeight = 850;
     const camOffsetZ = 650;
     const camera = new THREE.OrthographicCamera(-800, 800, 500, -500, 1, 4000);
-    let focusX = centerX;
-    let focusZ = centerZ;
+    let focusX = 840;
+    let focusZ = 1380;
     let baseHalfW = 800;
     let baseHalfH = 500;
     camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
     camera.lookAt(focusX, 0, focusZ);
 
-    const hemiLight = new THREE.HemisphereLight(0xd9eff6, 0x164149, 1.38);
+    const hemiLight = new THREE.HemisphereLight(0xcfe8f8, 0x123244, 1.15);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff1d2, 1.85);
-    sunLight.position.set(centerX + 560, 1300, centerZ + 440);
-    sunLight.target.position.set(centerX, 0, centerZ);
+    const sunLight = new THREE.DirectionalLight(0xfff0cf, 2.15);
+    sunLight.position.set(focusX + 540, 1180, focusZ + 440);
+    sunLight.target.position.set(focusX, 0, focusZ);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 1.1;
+    sunLight.shadow.camera.left = -950;
+    sunLight.shadow.camera.right = 950;
+    sunLight.shadow.camera.top = 950;
+    sunLight.shadow.camera.bottom = -950;
+    sunLight.shadow.camera.near = 200;
+    sunLight.shadow.camera.far = 3200;
     scene.add(sunLight, sunLight.target);
 
-    const rimLight = new THREE.DirectionalLight(0x9be2ff, 0.55);
+    const rimLight = new THREE.DirectionalLight(0x88cfff, 0.45);
     rimLight.position.set(centerX - 520, 900, centerZ - 480);
     rimLight.target.position.set(centerX, 0, centerZ);
     scene.add(rimLight, rimLight.target);
@@ -681,51 +777,36 @@ export function SeaChart({
     // Outer abyss plane
     const abyssGeo = new THREE.PlaneGeometry(SEA.width * 2.6, SEA.height * 2.6);
     abyssGeo.rotateX(-Math.PI / 2);
-    const abyssMat = new THREE.MeshBasicMaterial({ color: 0x0b252b });
+    const abyssMat = new THREE.MeshBasicMaterial({ color: 0x091c30 });
     const abyss = new THREE.Mesh(abyssGeo, abyssMat);
     abyss.position.set(centerX, -2, centerZ);
     scene.add(abyss);
     sharedGeometries.push(abyssGeo);
     sharedMaterials.push(abyssMat);
 
-    // Playable 2D ocean plane (y = 0)
-    const { colorMap, bumpMap } = createWaterTextures();
-    sharedTextures.push(colorMap, bumpMap);
+    // Pure grid-free deep marine ocean plane (y = 0) with normal map + fog-of-war
+    const { colorMap, normalMap } = createWaterTextures();
+    colorMap.anisotropy = maxAnisotropy;
+    normalMap.anisotropy = maxAnisotropy;
+    sharedTextures.push(colorMap, normalMap);
 
     const oceanGeo = new THREE.PlaneGeometry(SEA.width, SEA.height);
     oceanGeo.rotateX(-Math.PI / 2);
     const oceanMat = new THREE.MeshStandardMaterial({
       map: colorMap,
-      bumpMap,
-      bumpScale: 3.2,
-      roughness: 0.28,
-      metalness: 0.16,
-      envMapIntensity: 0.85,
+      normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.24,
+      metalness: 0.14,
+      envMapIntensity: 0.95,
     });
+    applyFogOfWarShader(oceanMat);
     const ocean = new THREE.Mesh(oceanGeo, oceanMat);
     ocean.position.set(centerX, 0, centerZ);
+    ocean.receiveShadow = true;
     scene.add(ocean);
     sharedGeometries.push(oceanGeo);
     sharedMaterials.push(oceanMat);
-
-    // Subtle nautical grid lines (every 120 units = 2 ruler cells)
-    const gridPoints: number[] = [];
-    for (let x = 120; x < SEA.width; x += 120) {
-      gridPoints.push(x, 0.25, 0, x, 0.25, SEA.height);
-    }
-    for (let z = 120; z < SEA.height; z += 120) {
-      gridPoints.push(0, 0.25, z, SEA.width, 0.25, z);
-    }
-    const gridGeo = new THREE.BufferGeometry();
-    gridGeo.setAttribute("position", new THREE.Float32BufferAttribute(gridPoints, 3));
-    const gridMat = new THREE.LineBasicMaterial({
-      color: 0x99c6c1,
-      transparent: true,
-      opacity: 0.26,
-    });
-    scene.add(new THREE.LineSegments(gridGeo, gridMat));
-    sharedGeometries.push(gridGeo);
-    sharedMaterials.push(gridMat);
 
     // Brass outer boundary
     const borderPoints = [
@@ -1266,47 +1347,7 @@ export function SeaChart({
         const islandScale = island.scale ?? 1;
         const islandRot = island.rotation ?? 0;
 
-        if (island.safeZoneRadius > 0) {
-          const safeGeo = new THREE.RingGeometry(
-            island.safeZoneRadius - 4,
-            island.safeZoneRadius,
-            64,
-          );
-          safeGeo.rotateX(-Math.PI / 2);
-          const safeMat = new THREE.MeshBasicMaterial({
-            color: 0xd8b46f,
-            transparent: true,
-            opacity: 0.42,
-            side: THREE.DoubleSide,
-          });
-          const safeRing = new THREE.Mesh(safeGeo, safeMat);
-          safeRing.position.y = 0.35;
-          root.add(safeRing);
-          mapGeometries.push(safeGeo);
-          mapMaterials.push(safeMat);
-        }
-
-        const isSafePort = island.safeZoneRadius > 0;
-        const shoreGeo = new THREE.RingGeometry(
-          Math.max(12, island.collisionRadius - (isSafePort ? 4 : 2)),
-          island.collisionRadius + (isSafePort ? 10 : 6),
-          48,
-        );
-        shoreGeo.rotateX(-Math.PI / 2);
-        const shoreMat = new THREE.MeshBasicMaterial({
-          color: 0xd2eef8,
-          transparent: true,
-          opacity: isSafePort ? 0.34 : 0.2,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        });
-        const shoreRing = new THREE.Mesh(shoreGeo, shoreMat);
-        shoreRing.position.y = 0.38;
-        root.add(shoreRing);
-        surfRings.push(shoreRing);
-        mapGeometries.push(shoreGeo);
-        mapMaterials.push(shoreMat);
-
+        // Pure organic shoreline — zero safe-zone circles and zero coastal surf rings
         const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
         fallback.position.y = 10;
         fallback.scale.setScalar(islandScale * 0.85);
@@ -1317,6 +1358,7 @@ export function SeaChart({
           const clone = cachedTown.clone(true);
           clone.scale.setScalar(islandScale);
           clone.rotation.y = islandRot;
+          mapMaterials.push(...enhanceModelForGpu(clone, true));
           root.add(clone);
           loaded = true;
         } else {
@@ -1330,7 +1372,7 @@ export function SeaChart({
           const img = labelTex.image as HTMLCanvasElement;
           const lh = 28;
           label.scale.set((img.width / img.height) * lh, lh, 1);
-          label.position.set(0, 86, 0);
+          label.position.set(0, 128, 0);
           label.renderOrder = 9;
           root.add(label);
           mapTextures.push(labelTex);
@@ -1772,6 +1814,7 @@ export function SeaChart({
         lastMaxVp: Math.round(maxVp),
         name,
         guildTag,
+        spawnAge: own ? 1 : 0,
       };
       const cachedShip = registry.getCached(assetId);
       if (cachedShip) attachShipModel(view, cachedShip, assetId);
@@ -1925,6 +1968,7 @@ export function SeaChart({
         fireTimer: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
+        spawnAge: 0,
       };
       const cached = registry.getCached(assetId);
       if (cached) attachNpcModel(view, cached);
@@ -1990,6 +2034,7 @@ export function SeaChart({
         yaw: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
+        spawnAge: 0,
       };
       const cached = registry.getCached(assetId);
       if (cached) attachMonsterModel(view, cached);
@@ -2029,6 +2074,7 @@ export function SeaChart({
           const clone = proto.clone(true);
           clone.scale.setScalar(entry.scale);
           clone.rotation.y = entry.rotation;
+          mapMaterials.push(...enhanceModelForGpu(clone, true));
           entry.root.add(clone);
           entry.loaded = true;
         }
@@ -2080,10 +2126,10 @@ export function SeaChart({
       const width = Math.max(1, target!.clientWidth);
       const height = Math.max(1, target!.clientHeight);
       const aspect = width / height;
-      // Frame a crisp local archipelago window (~1050u wide at 1.0x) while capping strictly inside SEA bounds
+      // Frame a crisp tactical window (~10 coordinate cells wide at 1.0x) — never the whole 78x78 sea
       const maxHalfW = SEA.width / 2;
       const maxHalfH = (SEA.height * sinTheta) / 2;
-      const viewHalfH = Math.min(maxHalfH, Math.min(620, maxHalfW / aspect));
+      const viewHalfH = Math.min(maxHalfH, Math.min(440, maxHalfW / aspect));
       baseHalfH = viewHalfH;
       baseHalfW = Math.min(maxHalfW, baseHalfH * aspect);
       baseHalfH = baseHalfW / aspect;
@@ -2221,8 +2267,8 @@ export function SeaChart({
 
       colorMap.offset.x = (colorMap.offset.x + delta * 0.014) % 1;
       colorMap.offset.y = (colorMap.offset.y + delta * 0.008) % 1;
-      bumpMap.offset.x = (bumpMap.offset.x - delta * 0.012) % 1;
-      bumpMap.offset.y = (bumpMap.offset.y + delta * 0.011) % 1;
+      normalMap.offset.x = (normalMap.offset.x - delta * 0.012) % 1;
+      normalMap.offset.y = (normalMap.offset.y + delta * 0.011) % 1;
 
       // Drain queued combat events into VFX
       const queued = combatEvents.current;
@@ -2426,11 +2472,48 @@ export function SeaChart({
       }
 
       let ownShipVisible = false;
-      let ownX = centerX;
-      let ownZ = centerZ;
+      let ownX = 840;
+      let ownZ = 1380;
+      let ownVision = 520;
       let hasOwn = false;
       let ownTargetId = "";
       const blend = Math.min(1, delta / 0.07);
+      const localOwnShip = gameRoom ? ships?.get(gameRoom.sessionId) : undefined;
+      if (localOwnShip) {
+        ownX = localOwnShip.x;
+        ownZ = localOwnShip.y;
+        ownVision = Math.max(260, localOwnShip.visionRange || 520);
+      }
+
+      const applyEntityFade = (
+        labelMat: THREE.SpriteMaterial,
+        mats: THREE.Material[],
+        ex: number,
+        ez: number,
+        spawnAge: number,
+        isOwn: boolean,
+      ) => {
+        if (isOwn) {
+          labelMat.opacity = 1;
+          return;
+        }
+        const tSpawn = Math.min(1, spawnAge / 0.35);
+        const dist = Math.hypot(ex - ownX, ez - ownZ);
+        const edgeFade = dist <= ownVision - 65 ? 1 : Math.max(0.15, (ownVision + 25 - dist) / 90);
+        const alpha = Math.max(0.05, Math.min(1, tSpawn * edgeFade));
+        labelMat.opacity = alpha;
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (alpha < 0.98) {
+              m.transparent = true;
+              m.opacity = alpha;
+            } else if (m.transparent) {
+              m.opacity = 1;
+              m.transparent = false;
+            }
+          }
+        }
+      };
 
       // Update player ships
       if (ships && gameRoom) {
@@ -2533,6 +2616,15 @@ export function SeaChart({
           view.hull.rotation.y = view.yaw;
           view.hull.position.y = Math.sin(elapsed * 2.2 + view.phase) * 0.65;
           view.hull.rotation.z = Math.sin(elapsed * 1.8 + view.phase) * 0.04 + shipList;
+          view.spawnAge += delta;
+          applyEntityFade(
+            view.labelMaterial,
+            view.modelMaterials,
+            view.root.position.x,
+            view.root.position.z,
+            view.spawnAge,
+            own,
+          );
 
           if (own) {
             hasOwn = true;
@@ -2629,6 +2721,15 @@ export function SeaChart({
           view.hull.rotation.y = view.yaw;
           view.hull.position.y = Math.sin(elapsed * 2.0 + view.phase) * 0.65;
           view.hull.rotation.z = Math.sin(elapsed * 1.6 + view.phase) * 0.045 + npcList;
+          view.spawnAge += delta;
+          applyEntityFade(
+            view.labelMaterial,
+            view.modelMaterials,
+            view.root.position.x,
+            view.root.position.z,
+            view.spawnAge,
+            false,
+          );
         }
       }
 
@@ -2694,6 +2795,15 @@ export function SeaChart({
           const ripB = 0.85 + ((elapsed * 0.55 + view.phase + 0.5) % 1) * 0.45;
           view.rippleA.scale.setScalar(view.baseRippleScale * ripA);
           view.rippleB.scale.setScalar(view.baseRippleScale * ripB);
+          view.spawnAge += delta;
+          applyEntityFade(
+            view.labelMaterial,
+            view.modelMaterials,
+            view.root.position.x,
+            view.root.position.z,
+            view.spawnAge,
+            false,
+          );
         }
       }
 
@@ -2973,21 +3083,54 @@ export function SeaChart({
       const visibleHalfZ = baseHalfH / camera.zoom / sinTheta;
       const maxOffsetX = Math.max(0, SEA.width / 2 - visibleHalfW);
       const maxOffsetZ = Math.max(0, SEA.height / 2 - visibleHalfZ);
+      const minFocusX = centerX - maxOffsetX;
+      const maxFocusX = centerX + maxOffsetX;
+      const minFocusZ = centerZ - maxOffsetZ;
+      const maxFocusZ = centerZ + maxOffsetZ;
+
+      const freeCam = freeCameraRef.current;
+      const panDir = panDirRef.current;
       let desiredX = centerX;
       let desiredZ = centerZ;
-      if (hasOwn) {
-        desiredX = Math.max(centerX - maxOffsetX, Math.min(centerX + maxOffsetX, ownX));
-        desiredZ = Math.max(centerZ - maxOffsetZ, Math.min(centerZ + maxOffsetZ, ownZ));
+      if (freeCam.active) {
+        if (panDir.x !== 0 || panDir.z !== 0) {
+          freeCam.x += panDir.x * 740 * delta;
+          freeCam.z += panDir.z * 740 * delta;
+        }
+        freeCam.x = Math.max(minFocusX, Math.min(maxFocusX, freeCam.x));
+        freeCam.z = Math.max(minFocusZ, Math.min(maxFocusZ, freeCam.z));
+        desiredX = freeCam.x;
+        desiredZ = freeCam.z;
+      } else if (hasOwn) {
+        desiredX = Math.max(minFocusX, Math.min(maxFocusX, ownX));
+        desiredZ = Math.max(minFocusZ, Math.min(maxFocusZ, ownZ));
+        freeCam.x = desiredX;
+        freeCam.z = desiredZ;
+      } else {
+        desiredX = Math.max(minFocusX, Math.min(maxFocusX, 1150));
+        desiredZ = Math.max(minFocusZ, Math.min(maxFocusZ, 1150));
+        freeCam.x = desiredX;
+        freeCam.z = desiredZ;
       }
 
-      const camBlend = Math.min(1, delta * 6);
+      const camBlend = Math.min(1, delta * (freeCam.active ? 10 : 6));
       focusX += (desiredX - focusX) * camBlend;
       focusZ += (desiredZ - focusZ) * camBlend;
-      focusX = Math.max(centerX - maxOffsetX, Math.min(centerX + maxOffsetX, focusX));
-      focusZ = Math.max(centerZ - maxOffsetZ, Math.min(centerZ + maxOffsetZ, focusZ));
+      focusX = Math.max(minFocusX, Math.min(maxFocusX, focusX));
+      focusZ = Math.max(minFocusZ, Math.min(maxFocusZ, focusZ));
       camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
       camera.lookAt(focusX, 0, focusZ);
       if (projectionChanged) camera.updateProjectionMatrix();
+
+      // Track dynamic shadow frustum + GPU Fog-of-War uniforms
+      sunLight.position.set(focusX + 540, 1180, focusZ + 440);
+      sunLight.target.position.set(focusX, 0, focusZ);
+      sunLight.target.updateMatrixWorld();
+      fowUniforms.uVisionPos.value.lerp(
+        tempPos.set(hasOwn ? ownX : 1150, 0, hasOwn ? ownZ : 1150),
+        Math.min(1, delta * 10),
+      );
+      fowUniforms.uVisionRadius.value += (ownVision - fowUniforms.uVisionRadius.value) * Math.min(1, delta * 8);
 
       // Update live camera-viewport rectangle inside the Minimap (zero React re-renders)
       const visW = (baseHalfW * 2) / camera.zoom;
@@ -3222,6 +3365,11 @@ export function SeaChart({
           onBoardTarget();
           return;
         }
+        if (event.key === " ") {
+          event.preventDefault();
+          recenterCamera();
+          return;
+        }
         if (event.key === "Escape") {
           event.preventDefault();
           onSelectTarget(null);
@@ -3252,17 +3400,120 @@ export function SeaChart({
         });
       }}
     >
-      <div className="chart-ruler-corner" aria-hidden="true">
+      <button
+        type="button"
+        className="chart-ruler-corner"
+        title="Center camera on ship (Space)"
+        aria-label="Center camera on ship"
+        onPointerDown={event => {
+          event.stopPropagation();
+          recenterCamera();
+        }}
+      >
         ✦
-      </div>
-      <div className="chart-ruler-top" aria-hidden="true">
+      </button>
+      <div
+        className="chart-ruler-top"
+        title="Pan north (click or hold)"
+        aria-label="Pan north"
+        onPointerDown={event => {
+          event.stopPropagation();
+          startPan(0, -1);
+        }}
+        onPointerUp={stopPan}
+        onPointerLeave={stopPan}
+        onPointerCancel={stopPan}
+      >
         <canvas ref={topRulerRef} className="ruler-canvas" />
       </div>
-      <div className="chart-ruler-left" aria-hidden="true">
+      <div
+        className="chart-ruler-left"
+        title="Pan west (click or hold)"
+        aria-label="Pan west"
+        onPointerDown={event => {
+          event.stopPropagation();
+          startPan(-1, 0);
+        }}
+        onPointerUp={stopPan}
+        onPointerLeave={stopPan}
+        onPointerCancel={stopPan}
+      >
         <canvas ref={leftRulerRef} className="ruler-canvas" />
       </div>
       <div className="sea-stage-viewport">
         <div className="ocean-canvas-stage" ref={host} />
+        <button
+          type="button"
+          className="chart-pan-edge chart-pan-edge--east"
+          aria-label="Pan east"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(1, 0);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
+        <button
+          type="button"
+          className="chart-pan-edge chart-pan-edge--south"
+          aria-label="Pan south"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(0, 1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
+        <button
+          type="button"
+          className="chart-pan-corner chart-pan-corner--nw"
+          aria-label="Pan northwest"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(-1, -1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
+        <button
+          type="button"
+          className="chart-pan-corner chart-pan-corner--ne"
+          aria-label="Pan northeast"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(1, -1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
+        <button
+          type="button"
+          className="chart-pan-corner chart-pan-corner--sw"
+          aria-label="Pan southwest"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(-1, 1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
+        <button
+          type="button"
+          className="chart-pan-corner chart-pan-corner--se"
+          aria-label="Pan southeast"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(1, 1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        />
         {!minimalFrame && leftDrawerOverlay && (
           <div
             className="chart-left-drawer-slot"

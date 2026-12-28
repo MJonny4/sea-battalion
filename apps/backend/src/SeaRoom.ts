@@ -24,6 +24,7 @@ import {
   SeaMonster,
   SeaState,
   Ship,
+  StateView,
   arrivalPointForMap,
   canAttackTarget,
   canBoardTarget,
@@ -105,6 +106,7 @@ interface ShipRuntime {
   repairEmitAccum: number;
   vpRegenAccum: number;
   speed: number;
+  visionRange: number;
   cannonDamage: number;
   cannonReloadMs: number;
   repairPerSecond: number;
@@ -324,6 +326,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     { guildId: string; guildTag: string; guildName: string; damage: number }
   >();
   private respawns: RespawnEntry[] = [];
+  private visTickCounter = 0;
 
   onCreate(options: SeaRoomOptions = {}) {
     this.store = options.store ?? null;
@@ -716,6 +719,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.activeBuffs = "";
       ship.salvageKeys = profile.salvageKeys;
       ship.marines = stats.marines;
+      ship.visionRange = stats.visionRange;
       const incomingBoardDmgMult = profile.boardingGear.includes("boarding_chainmail")
         ? BOARDING_GEAR_CATALOG.boarding_chainmail.incomingBoardDmgMult
         : 1;
@@ -744,6 +748,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         repairEmitAccum: 0,
         vpRegenAccum: 0,
         speed: stats.speed,
+        visionRange: stats.visionRange,
         cannonDamage: stats.cannonDamage,
         cannonReloadMs: stats.cannonReloadMs,
         repairPerSecond: stats.repairPerSecond,
@@ -790,6 +795,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       ship.activeBuffs = "";
       ship.salvageKeys = 0;
       ship.marines = 5;
+      ship.visionRange = 520;
 
       this.shipRuntime.set(client.sessionId, {
         accountId: null,
@@ -815,6 +821,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         repairEmitAccum: 0,
         vpRegenAccum: 0,
         speed: SEA.speed,
+        visionRange: 520,
         cannonDamage: COMBAT.baseCannonDamage,
         cannonReloadMs: COMBAT.cannonReloadMs,
         repairPerSecond: COMBAT.repairPerSecond,
@@ -850,6 +857,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     ship.x = ship.destinationX = spawn.x;
     ship.y = ship.destinationY = spawn.y;
     this.state.ships.set(client.sessionId, ship);
+
+    const view = new StateView();
+    view.add(ship);
+    client.view = view;
+    this.syncClientVisibility(client, ship);
 
     if (profile && this.liveBridge) {
       this.liveBridge.register({
@@ -892,6 +904,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     ship.kills = profile.kills;
     ship.salvageKeys = profile.salvageKeys;
     ship.marines = stats.marines;
+    ship.visionRange = stats.visionRange;
     for (const aid of LIMITED_AMMO_IDS) {
       setAmmoStock(ship, aid, profile.ammo[aid] ?? 0);
     }
@@ -905,6 +918,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     rt.guildTag = profile.guildTag ?? "";
     rt.guildName = profile.guildName ?? "";
     rt.speed = stats.speed;
+    rt.visionRange = stats.visionRange;
     rt.cannonDamage = stats.cannonDamage;
     rt.cannonReloadMs = stats.cannonReloadMs;
     rt.repairPerSecond = stats.repairPerSecond;
@@ -926,6 +940,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   }
 
   onLeave(client: Client) {
+    client.view?.dispose();
     const rt = this.shipRuntime.get(client.sessionId);
     if (rt && !rt.transferring) {
       this.persistShipNow(client.sessionId);
@@ -1003,7 +1018,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   private defaultSpawnPoint(index: number): Point {
     if (this.mapDef.id === "1-1") {
-      return { x: 380 + (index % SEA.maxPlayers) * 55, y: 740 };
+      return { x: 840 + (index % SEA.maxPlayers) * 42, y: 1380 };
     }
     const safePort = this.mapDef.islands.find(i => i.safeZoneRadius > 0);
     if (safePort) {
@@ -1300,8 +1315,68 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     }
   }
 
+  private syncClientVisibility(client: Client, ownShip: Ship) {
+    const view = client.view;
+    if (!view) return;
+    const enterR = Math.max(260, ownShip.visionRange || 520);
+    const exitR = enterR + 40;
+    if (!view.has(ownShip)) view.add(ownShip);
+
+    const syncCollection = <
+      T extends Ship | NpcShip | SeaMonster | Glitter | IslandTower | SeaMine,
+    >(
+      collection: Map<string, T>,
+      kind: "ship" | "npc" | "monster" | "glitter" | "tower" | "mine",
+      skipId?: string,
+    ) => {
+      for (const [id, entity] of collection.entries()) {
+        if (skipId && id === skipId) continue;
+        const d = Math.hypot(entity.x - ownShip.x, entity.y - ownShip.y);
+        const visible = view.has(entity);
+        if (!visible && d <= enterR) {
+          view.add(entity);
+        } else if (visible && d > exitR) {
+          view.remove(entity);
+          if (
+            (kind === "ship" || kind === "npc" || kind === "monster" || kind === "tower") &&
+            ownShip.targetId === formatTargetId(kind, id)
+          ) {
+            ownShip.targetId = "";
+            ownShip.combatMode = "none";
+          }
+        }
+      }
+    };
+
+    syncCollection(this.state.ships, "ship", client.sessionId);
+    syncCollection(this.state.npcs, "npc");
+    syncCollection(this.state.monsters, "monster");
+    syncCollection(this.state.glitters, "glitter");
+    syncCollection(this.state.towers, "tower");
+    syncCollection(this.state.mines, "mine");
+  }
+
   private emitCombat(event: CombatEvent) {
-    this.broadcast("combatEvent", event);
+    const eventSessionId = "sessionId" in event ? event.sessionId : undefined;
+    const ex = "x" in event ? event.x : event.toX;
+    const ey = "y" in event ? event.y : event.toY;
+    const fx = "fromX" in event ? event.fromX : ex;
+    const fy = "fromY" in event ? event.fromY : ey;
+    for (const client of this.clients) {
+      const ownShip = this.state.ships.get(client.sessionId);
+      if (!ownShip) continue;
+      if (eventSessionId && client.sessionId === eventSessionId) {
+        client.send("combatEvent", event);
+        continue;
+      }
+      const range = Math.max(260, ownShip.visionRange || 520) + 160;
+      if (
+        Math.hypot(ex - ownShip.x, ey - ownShip.y) <= range ||
+        Math.hypot(fx - ownShip.x, fy - ownShip.y) <= range
+      ) {
+        client.send("combatEvent", event);
+      }
+    }
   }
 
   private applyDamageToShip(
@@ -1842,6 +1917,16 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     this.tickTowers();
     this.tickTerritory(dt);
     this.tickEventBoss();
+
+    // 7. Per-player StateView interest management every 2 ticks (~100ms)
+    this.visTickCounter++;
+    if (this.visTickCounter >= 2) {
+      this.visTickCounter = 0;
+      for (const client of this.clients) {
+        const ownShip = this.state.ships.get(client.sessionId);
+        if (ownShip) this.syncClientVisibility(client, ownShip);
+      }
+    }
   }
 
   private tickMines() {

@@ -1,4 +1,6 @@
 import type { IslandAssetId, IslandObstacle, Point } from "./index.js";
+const WORLD_WIDTH = 7800;
+const WORLD_HEIGHT = 7800;
 import type { MonsterArchetypeId, NpcArchetypeId } from "./combat.js";
 
 export type MapId = "1-1" | "1-2" | "2-1" | "2-2" | "3-1";
@@ -70,11 +72,11 @@ export interface SeaMapDefinition {
 }
 
 const WILD_ISLAND_SPECS: readonly { assetId: IslandAssetId; baseRadius: number }[] = [
-  { assetId: "island_cay", baseRadius: 56 },
-  { assetId: "island_crag", baseRadius: 54 },
-  { assetId: "island_cove", baseRadius: 96 },
-  { assetId: "island_cliff", baseRadius: 92 },
-  { assetId: "island_twinpeak", baseRadius: 140 },
+  { assetId: "island_cay", baseRadius: 95 },
+  { assetId: "island_crag", baseRadius: 95 },
+  { assetId: "island_cove", baseRadius: 165 },
+  { assetId: "island_cliff", baseRadius: 160 },
+  { assetId: "island_twinpeak", baseRadius: 240 },
 ];
 
 function createSeededRng(seed: number): () => number {
@@ -95,19 +97,19 @@ function generateWildIslands(
   const rng = createSeededRng(seed);
   const placed: IslandObstacle[] = [];
   const all = () => [...safeIslands, ...placed];
-  const minMargin = 200;
-  const maxAttempts = targetCount * 45;
+  const minMargin = 340;
+  const maxAttempts = targetCount * 60;
 
   for (let attempt = 0; attempt < maxAttempts && placed.length < targetCount; attempt++) {
     const spec = WILD_ISLAND_SPECS[Math.floor(rng() * WILD_ISLAND_SPECS.length)];
-    const scale = 0.8 + rng() * 0.42;
+    const scale = 0.85 + rng() * 0.42;
     const collisionRadius = Math.round(spec.baseRadius * scale);
-    const x = Math.round(minMargin + rng() * (3840 - minMargin * 2));
-    const y = Math.round(minMargin + rng() * (3120 - minMargin * 2));
+    const x = Math.round(minMargin + rng() * (WORLD_WIDTH - minMargin * 2));
+    const y = Math.round(minMargin + rng() * (WORLD_HEIGHT - minMargin * 2));
 
     let blocked = false;
     for (const other of all()) {
-      const gap = other.safeZoneRadius > 0 ? other.safeZoneRadius + 90 : other.collisionRadius + 130;
+      const gap = other.safeZoneRadius > 0 ? other.safeZoneRadius + 150 : other.collisionRadius + 210;
       if (Math.hypot(x - other.x, y - other.y) < collisionRadius + gap) {
         blocked = true;
         break;
@@ -116,7 +118,7 @@ function generateWildIslands(
     if (blocked) continue;
 
     for (const pt of keepClear) {
-      if (Math.hypot(x - pt.x, y - pt.y) < collisionRadius + 145) {
+      if (Math.hypot(x - pt.x, y - pt.y) < collisionRadius + 220) {
         blocked = true;
         break;
       }
@@ -143,41 +145,41 @@ const MAP_1_1_SAFE_PORTS: readonly IslandObstacle[] = [
     id: "port_alder",
     name: "Port Alder",
     assetId: "town_haven",
-    x: 520,
-    y: 520,
-    collisionRadius: 105,
-    safeZoneRadius: 270,
+    x: 1150,
+    y: 1150,
+    collisionRadius: 210,
+    safeZoneRadius: 480,
   },
   {
     id: "lantern_haven",
     name: "Lantern Cay",
     assetId: "town_lantern",
-    x: 3180,
-    y: 1220,
-    collisionRadius: 100,
-    safeZoneRadius: 260,
+    x: 6350,
+    y: 2750,
+    collisionRadius: 205,
+    safeZoneRadius: 470,
   },
   {
     id: "frosthelm_port",
     name: "Frosthelm Quay",
     assetId: "town_frosthelm",
-    x: 1280,
-    y: 2640,
-    collisionRadius: 100,
-    safeZoneRadius: 260,
+    x: 2450,
+    y: 6550,
+    collisionRadius: 205,
+    safeZoneRadius: 470,
   },
 ];
 
 export const MAP_1_1_ISLANDS: readonly IslandObstacle[] = [
   ...MAP_1_1_SAFE_PORTS,
-  ...generateWildIslands("1-1", 11011, 20, MAP_1_1_SAFE_PORTS, [
-    { x: 380, y: 740 },
-    { x: 760, y: 260 },
-    { x: 860, y: 520 },
-    { x: 940, y: 760 },
-    { x: 1260, y: 300 },
-    { x: 1320, y: 760 },
-    { x: 3720, y: 1560 },
+  ...generateWildIslands("1-1", 11078, 34, MAP_1_1_SAFE_PORTS, [
+    { x: 840, y: 1380 },
+    { x: 1460, y: 780 },
+    { x: 1620, y: 1220 },
+    { x: 1280, y: 1640 },
+    { x: 1780, y: 920 },
+    { x: 1690, y: 1580 },
+    { x: 7580, y: 3900 },
   ]),
 ];
 
@@ -195,96 +197,222 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       {
         id: "gate_1_1_east",
         label: "East Gate → 1/2 Driftwood Shoals",
-        x: 3720,
-        y: 1560,
-        radius: 64,
+        x: 7580,
+        y: 3900,
+        radius: 80,
         targetMapId: "1-2",
         arrivalX: 200,
         arrivalY: 1560,
       },
     ],
     npcs: [
+      // Nearby starter encounters around Port Alder (enter/exit player vision immediately)
       {
         id: "npc_skiff_1",
         archetype: "reef_skiff",
-        home: { x: 760, y: 260 },
+        home: { x: 1120, y: 1620 },
         waypoints: [
-          { x: 720, y: 220 },
-          { x: 880, y: 280 },
-          { x: 760, y: 360 },
+          { x: 1020, y: 1640 },
+          { x: 1260, y: 1680 },
+          { x: 1160, y: 1560 },
         ],
       },
       {
         id: "npc_skiff_2",
         archetype: "reef_skiff",
-        home: { x: 940, y: 760 },
+        home: { x: 740, y: 980 },
         waypoints: [
-          { x: 860, y: 740 },
-          { x: 1020, y: 790 },
-          { x: 920, y: 690 },
+          { x: 660, y: 940 },
+          { x: 780, y: 1080 },
+          { x: 680, y: 1180 },
         ],
       },
       {
         id: "npc_raider_1",
         archetype: "salt_raider",
-        home: { x: 1260, y: 300 },
+        home: { x: 1620, y: 1220 },
         waypoints: [
-          { x: 1210, y: 240 },
-          { x: 1380, y: 310 },
-          { x: 1260, y: 400 },
+          { x: 1560, y: 1120 },
+          { x: 1740, y: 1240 },
+          { x: 1600, y: 1360 },
         ],
       },
       {
         id: "npc_raider_2",
         archetype: "salt_raider",
-        home: { x: 1320, y: 760 },
+        home: { x: 1480, y: 1760 },
         waypoints: [
-          { x: 1260, y: 700 },
-          { x: 1410, y: 760 },
-          { x: 1300, y: 840 },
+          { x: 1400, y: 1700 },
+          { x: 1640, y: 1760 },
+          { x: 1500, y: 1880 },
         ],
+      },
+      // Distributed open-sea patrols across AA-CZ
+      {
+        id: "npc_skiff_3",
+        archetype: "reef_skiff",
+        home: { x: 2650, y: 1500 },
+        waypoints: [{ x: 2500, y: 1400 }, { x: 2820, y: 1560 }, { x: 2620, y: 1700 }],
+      },
+      {
+        id: "npc_skiff_4",
+        archetype: "reef_skiff",
+        home: { x: 3500, y: 2400 },
+        waypoints: [{ x: 3340, y: 2300 }, { x: 3680, y: 2460 }, { x: 3480, y: 2620 }],
+      },
+      {
+        id: "npc_raider_3",
+        archetype: "salt_raider",
+        home: { x: 4650, y: 1950 },
+        waypoints: [{ x: 4500, y: 1850 }, { x: 4840, y: 2020 }, { x: 4620, y: 2150 }],
+      },
+      {
+        id: "npc_raider_4",
+        archetype: "salt_raider",
+        home: { x: 5400, y: 3100 },
+        waypoints: [{ x: 5250, y: 2980 }, { x: 5580, y: 3180 }, { x: 5360, y: 3320 }],
+      },
+      {
+        id: "npc_skiff_5",
+        archetype: "reef_skiff",
+        home: { x: 2150, y: 3850 },
+        waypoints: [{ x: 1980, y: 3760 }, { x: 2340, y: 3920 }, { x: 2120, y: 4080 }],
+      },
+      {
+        id: "npc_raider_5",
+        archetype: "salt_raider",
+        home: { x: 3850, y: 4250 },
+        waypoints: [{ x: 3680, y: 4120 }, { x: 4060, y: 4320 }, { x: 3840, y: 4480 }],
+      },
+      {
+        id: "npc_skiff_6",
+        archetype: "reef_skiff",
+        home: { x: 5750, y: 4850 },
+        waypoints: [{ x: 5600, y: 4720 }, { x: 5950, y: 4940 }, { x: 5720, y: 5100 }],
+      },
+      {
+        id: "npc_raider_6",
+        archetype: "salt_raider",
+        home: { x: 4350, y: 5950 },
+        waypoints: [{ x: 4200, y: 5820 }, { x: 4520, y: 6040 }, { x: 4320, y: 6180 }],
+      },
+      {
+        id: "npc_skiff_7",
+        archetype: "reef_skiff",
+        home: { x: 1650, y: 5650 },
+        waypoints: [{ x: 1500, y: 5540 }, { x: 1840, y: 5720 }, { x: 1620, y: 5880 }],
+      },
+      {
+        id: "npc_raider_7",
+        archetype: "salt_raider",
+        home: { x: 6450, y: 6350 },
+        waypoints: [{ x: 6300, y: 6220 }, { x: 6620, y: 6420 }, { x: 6400, y: 6580 }],
       },
     ],
     monsters: [
       {
         id: "monster_serpent_1",
         archetype: "kelp_stalker",
-        home: { x: 860, y: 520 },
+        home: { x: 1220, y: 1540 },
         waypoints: [
-          { x: 800, y: 480 },
-          { x: 930, y: 540 },
-          { x: 840, y: 600 },
+          { x: 1120, y: 1580 },
+          { x: 1320, y: 1520 },
+          { x: 1260, y: 1680 },
         ],
       },
       {
         id: "monster_serpent_2",
         archetype: "kelp_stalker",
-        home: { x: 1180, y: 540 },
+        home: { x: 1560, y: 1020 },
         waypoints: [
-          { x: 1120, y: 500 },
-          { x: 1260, y: 560 },
-          { x: 1160, y: 620 },
+          { x: 1480, y: 960 },
+          { x: 1680, y: 1060 },
+          { x: 1560, y: 1140 },
         ],
+      },
+      {
+        id: "monster_serpent_3",
+        archetype: "kelp_stalker",
+        home: { x: 2850, y: 2150 },
+        waypoints: [{ x: 2700, y: 2050 }, { x: 3000, y: 2220 }, { x: 2820, y: 2350 }],
+      },
+      {
+        id: "monster_serpent_4",
+        archetype: "kelp_stalker",
+        home: { x: 4250, y: 1450 },
+        waypoints: [{ x: 4100, y: 1350 }, { x: 4400, y: 1520 }, { x: 4220, y: 1660 }],
+      },
+      {
+        id: "monster_serpent_5",
+        archetype: "kelp_stalker",
+        home: { x: 5850, y: 1950 },
+        waypoints: [{ x: 5700, y: 1850 }, { x: 6020, y: 2020 }, { x: 5820, y: 2160 }],
+      },
+      {
+        id: "monster_serpent_6",
+        archetype: "kelp_stalker",
+        home: { x: 1950, y: 3150 },
+        waypoints: [{ x: 1800, y: 3050 }, { x: 2100, y: 3220 }, { x: 1920, y: 3360 }],
+      },
+      {
+        id: "monster_serpent_7",
+        archetype: "kelp_stalker",
+        home: { x: 4950, y: 3950 },
+        waypoints: [{ x: 4800, y: 3850 }, { x: 5120, y: 4020 }, { x: 4920, y: 4160 }],
+      },
+      {
+        id: "monster_serpent_8",
+        archetype: "kelp_stalker",
+        home: { x: 3250, y: 5250 },
+        waypoints: [{ x: 3100, y: 5150 }, { x: 3420, y: 5320 }, { x: 3220, y: 5460 }],
+      },
+      {
+        id: "monster_serpent_9",
+        archetype: "kelp_stalker",
+        home: { x: 5350, y: 6150 },
+        waypoints: [{ x: 5200, y: 6050 }, { x: 5520, y: 6220 }, { x: 5320, y: 6360 }],
+      },
+      {
+        id: "monster_serpent_10",
+        archetype: "kelp_stalker",
+        home: { x: 1550, y: 6950 },
+        waypoints: [{ x: 1400, y: 6850 }, { x: 1720, y: 7020 }, { x: 1520, y: 7160 }],
       },
     ],
     glitters: [
-      { x: 660, y: 420 },
-      { x: 740, y: 680 },
-      { x: 1020, y: 300 },
-      { x: 1080, y: 660 },
-      { x: 1360, y: 520 },
-      { x: 1460, y: 240 },
-      { x: 1440, y: 820 },
-      { x: 880, y: 180 },
+      { x: 960, y: 1260 },
+      { x: 760, y: 1460 },
+      { x: 1060, y: 1520 },
+      { x: 1380, y: 1340 },
+      { x: 1540, y: 1480 },
+      { x: 1780, y: 1120 },
+      { x: 2240, y: 1180 },
+      { x: 2920, y: 1680 },
+      { x: 3640, y: 1240 },
+      { x: 4380, y: 1960 },
+      { x: 5120, y: 1540 },
+      { x: 5840, y: 2420 },
+      { x: 1860, y: 2740 },
+      { x: 2780, y: 3180 },
+      { x: 3820, y: 2980 },
+      { x: 4680, y: 3560 },
+      { x: 6080, y: 3920 },
+      { x: 6920, y: 3480 },
+      { x: 1420, y: 4580 },
+      { x: 2560, y: 4860 },
+      { x: 3740, y: 5040 },
+      { x: 4940, y: 5260 },
+      { x: 6220, y: 5420 },
+      { x: 3520, y: 6680 },
     ],
     admiralSpawn: {
       archetype: "admiral_haven",
       killsRequired: 5,
-      home: { x: 1120, y: 420 },
+      home: { x: 2100, y: 1350 },
       waypoints: [
-        { x: 1040, y: 360 },
-        { x: 1220, y: 460 },
-        { x: 1100, y: 560 },
+        { x: 1980, y: 1260 },
+        { x: 2280, y: 1420 },
+        { x: 2080, y: 1580 },
       ],
     },
   },

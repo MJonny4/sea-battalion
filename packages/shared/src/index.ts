@@ -1,6 +1,10 @@
+import { ISLAND_FOOTPRINTS, type IslandFootprintLobe } from "./islandFootprints.js";
+export { ISLAND_FOOTPRINTS, type IslandFootprintLobe };
+export { StateView } from "@colyseus/schema";
+
 export const SEA = {
-  width: 3840,
-  height: 3120,
+  width: 7800,
+  height: 7800,
   radius: 16,
   speed: 150,
   tickMs: 50,
@@ -52,10 +56,10 @@ export const MAP_1_1 = {
       id: "port_alder",
       name: "Port Alder",
       assetId: "town_haven",
-      x: 520,
-      y: 520,
-      collisionRadius: 105,
-      safeZoneRadius: 270,
+      x: 1150,
+      y: 1150,
+      collisionRadius: 210,
+      safeZoneRadius: 480,
     },
   ] as readonly IslandObstacle[],
 } as const;
@@ -85,15 +89,42 @@ export function destination(value: unknown): Point | null {
   return { x: input.x, y: input.y };
 }
 
+function forEachIslandLobe(
+  island: IslandObstacle,
+  fn: (wx: number, wy: number, wr: number) => void,
+): void {
+  const lobes = ISLAND_FOOTPRINTS[island.assetId];
+  if (!lobes || lobes.length === 0) {
+    fn(island.x, island.y, island.collisionRadius);
+    return;
+  }
+  const sc = island.scale ?? 1;
+  const rot = island.rotation ?? 0;
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  for (const lobe of lobes) {
+    const wx = island.x + (lobe.x * cosR + lobe.y * sinR) * sc;
+    const wy = island.y + (-lobe.x * sinR + lobe.y * cosR) * sc;
+    fn(wx, wy, lobe.r * sc);
+  }
+}
+
 export function isInsideIsland(
   point: Point,
   shipRadius = SEA.radius,
   islands: readonly IslandObstacle[] = MAP_1_1.islands,
 ): boolean {
   for (const island of islands) {
-    if (Math.hypot(point.x - island.x, point.y - island.y) < island.collisionRadius + shipRadius) {
-      return true;
+    if (Math.hypot(point.x - island.x, point.y - island.y) > island.collisionRadius + shipRadius + 60) {
+      continue;
     }
+    let hit = false;
+    forEachIslandLobe(island, (wx, wy, wr) => {
+      if (!hit && Math.hypot(point.x - wx, point.y - wy) < wr + shipRadius) {
+        hit = true;
+      }
+    });
+    if (hit) return true;
   }
   return false;
 }
@@ -105,18 +136,25 @@ export function resolveIslandCollision(
 ): Point {
   let x = point.x;
   let y = point.y;
-  for (const island of islands) {
-    const minDistance = island.collisionRadius + shipRadius;
-    const dx = x - island.x;
-    const dy = y - island.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < minDistance) {
-      if (dist === 0) {
-        x = island.x + minDistance;
-      } else {
-        x = island.x + (dx / dist) * minDistance;
-        y = island.y + (dy / dist) * minDistance;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const island of islands) {
+      if (Math.hypot(x - island.x, y - island.y) > island.collisionRadius + shipRadius + 60) {
+        continue;
       }
+      forEachIslandLobe(island, (wx, wy, wr) => {
+        const minDistance = wr + shipRadius;
+        const dx = x - wx;
+        const dy = y - wy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < minDistance) {
+          if (dist === 0) {
+            x = wx + minDistance;
+          } else {
+            x = wx + (dx / dist) * minDistance;
+            y = wy + (dy / dist) * minDistance;
+          }
+        }
+      });
     }
   }
   return {

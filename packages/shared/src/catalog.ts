@@ -92,6 +92,7 @@ export interface ShipHullSpec {
   minRank: number;
   maxHp: number;
   speed: number;
+  visionRange: number;
   cannonSlots: number;
   description: string;
 }
@@ -105,6 +106,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     minRank: 1,
     maxHp: 120,
     speed: 150,
+    visionRange: 520,
     cannonSlots: 4,
     description: "Nimble starter sloop suited for coastal patrols around Port Alder.",
   },
@@ -116,6 +118,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     minRank: 2,
     maxHp: 220,
     speed: 165,
+    visionRange: 580,
     cannonSlots: 8,
     description: "Twin-masted raider with double broadside capacity and brisk speed.",
   },
@@ -127,6 +130,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     minRank: 3,
     maxHp: 360,
     speed: 155,
+    visionRange: 650,
     cannonSlots: 12,
     description: "Triple-masted warship plated with riveted gunmetal armor belts.",
   },
@@ -138,6 +142,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     minRank: 4,
     maxHp: 540,
     speed: 145,
+    visionRange: 710,
     cannonSlots: 16,
     description: "Heavy flagship hull built to hold contested open-sea waters.",
   },
@@ -149,6 +154,7 @@ export const SHIP_HULLS: Record<ShipHullId, ShipHullSpec> = {
     minRank: 5,
     maxHp: 760,
     speed: 142,
+    visionRange: 780,
     cannonSlots: 20,
     description: "Sovereign flagship hull forged for The Cauldron's deepest boss raids.",
   },
@@ -814,6 +820,7 @@ export interface ComputedShipStats {
   maxVp: number;
   vpRegenPerSecond: number;
   speed: number;
+  visionRange: number;
   cannonDamage: number;
   harpoonDamage: number;
   cannonReloadMs: number;
@@ -1025,12 +1032,15 @@ export function computeShipStats(
   const boardingAttack = 25 + marines * (2 + gearAtkPerMarine) + gemBoardAtk;
   const boardingDefense = marines * (2 + gearDefPerMarine) + gemBoardDef;
 
+  const visionRange = hull.visionRange + (crewSet.has("navigator") ? 90 : 0);
+
   return {
     assetId: hull.assetId,
     maxHp,
     maxVp,
     vpRegenPerSecond,
     speed: Math.round(baseSpeed * speedMult),
+    visionRange,
     cannonDamage,
     harpoonDamage,
     cannonReloadMs,

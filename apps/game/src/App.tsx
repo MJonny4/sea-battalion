@@ -520,7 +520,7 @@ export function App() {
         <main className="sea-frame-inner">
           <SeaChart
             minimalFrame
-            initialZoom={1.15}
+            initialZoom={1.05}
             room={room}
             combatEvents={combatEvents}
             coordBadgeRef={coordBadgeRef}

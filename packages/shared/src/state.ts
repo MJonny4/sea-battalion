@@ -43,6 +43,7 @@ export const Ship = schema({
   activeBuffs: t.string().default(""),
   salvageKeys: t.number().default(0),
   marines: t.number().default(0),
+  visionRange: t.number().default(520),
   repairing: t.boolean().default(false),
   kills: t.number().default(0),
 }, "Ship");
@@ -119,11 +120,11 @@ export const SeaState = schema({
   territoryOwnerName: t.string().default(""),
   territoryProgress: t.number().default(0),
   territoryContenderTag: t.string().default(""),
-  ships: t.map(Ship),
-  npcs: t.map(NpcShip),
-  monsters: t.map(SeaMonster),
-  glitters: t.map(Glitter),
-  towers: t.map(IslandTower),
-  mines: t.map(SeaMine),
+  ships: t.map(Ship).view(),
+  npcs: t.map(NpcShip).view(),
+  monsters: t.map(SeaMonster).view(),
+  glitters: t.map(Glitter).view(),
+  towers: t.map(IslandTower).view(),
+  mines: t.map(SeaMine).view(),
 }, "SeaState");
 export type SeaState = SchemaType<typeof SeaState>;

@@ -244,11 +244,11 @@ main {
   grid-row: 1;
   display: grid;
   place-items: center;
-  background: #16110d;
-  color: var(--gold);
+  background: #09213c;
+  color: rgba(230, 242, 255, 0.72);
   font-size: 11px;
-  border-right: 1px solid rgba(216, 180, 111, 0.65);
-  border-bottom: 1px solid rgba(216, 180, 111, 0.65);
+  border-right: 1px solid rgba(130, 175, 210, 0.42);
+  border-bottom: 1px solid rgba(130, 175, 210, 0.42);
   user-select: none;
 }
 
@@ -259,7 +259,7 @@ main {
   height: 100%;
   min-width: 0;
   overflow: hidden;
-  background: #16110d;
+  background: #09213c;
 }
 
 .chart-ruler-left {
@@ -269,7 +269,7 @@ main {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: #16110d;
+  background: #09213c;
 }
 
 .ruler-canvas {
@@ -3054,5 +3054,133 @@ footer {
   .topbar-xp,
   .topbar-zone {
     display: none;
+  }
+}
+
+/* Classic Ornate Full-Screen Sea Chart Frame (/play — Border + Live Coordinates + Full Map) */
+.sea-ornate-frame {
+  position: relative;
+  display: block;
+  width: 100vw;
+  max-width: 100%;
+  height: 100dvh;
+  padding: 36px 20px 20px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background:
+    radial-gradient(ellipse at center, rgba(16, 12, 8, 0.25) 55%, rgba(6, 4, 2, 0.88) 100%),
+    linear-gradient(180deg, rgba(58, 42, 24, 0.88), rgba(26, 18, 11, 0.94)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.85);
+}
+
+.sea-frame-plaque {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 18px;
+  border: 2px solid #b58d46;
+  background: linear-gradient(180deg, #3c2918 0%, #1e130b 100%);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(248, 224, 158, 0.45);
+  pointer-events: none;
+}
+
+.sea-frame-plaque-wing {
+  width: 14px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(181, 141, 70, 0.15), #e5be70, rgba(181, 141, 70, 0.15));
+}
+
+.sea-frame-title {
+  margin: 0;
+  font-family: Cinzel, Georgia, serif;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #f4d898;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
+
+.sea-frame-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  overflow: hidden;
+  border: 3px solid #a17d44;
+  box-shadow:
+    0 0 0 2px #1a110a,
+    0 0 0 5px #6f5429,
+    0 8px 24px rgba(0, 0, 0, 0.75),
+    inset 0 0 0 2px #091d33;
+  background: #09213c;
+}
+
+.frame-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  z-index: 15;
+  pointer-events: none;
+  background: radial-gradient(circle at 38% 35%, #f3d68f, #8f6b30 70%, #3d2a12 100%);
+  border: 1px solid #2b1b0e;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.frame-corner--tl {
+  top: 0;
+  left: 0;
+}
+
+.frame-corner--tr {
+  top: 0;
+  right: 0;
+}
+
+.frame-corner--bl {
+  bottom: 0;
+  left: 0;
+}
+
+.frame-corner--br {
+  bottom: 0;
+  right: 0;
+}
+
+@media (max-width: 960px) {
+  .sea-ornate-frame {
+    height: 100dvh;
+    overflow: hidden;
+    padding: 30px 10px 10px;
+  }
+  .sea-ornate-frame #ocean-chart {
+    height: 100%;
+    grid-template-columns: 24px minmax(0, 1fr);
+    grid-template-rows: 22px minmax(0, 1fr);
+  }
+  .sea-ornate-frame .sea-stage-viewport {
+    grid-column: 2;
+    grid-row: 2;
+    display: block;
+    overflow: hidden;
+  }
+  .sea-ornate-frame .ocean-canvas-stage {
+    height: 100%;
+  }
+  .sea-frame-title {
+    font-size: 13px;
   }
 }

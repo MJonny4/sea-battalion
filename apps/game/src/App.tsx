@@ -27,6 +27,7 @@ import {
   type SectorAnnouncement,
 } from "@seebataillon/shared";
 import { seaAudio } from "./audio";
+import { AMMO_ICONS } from "./harborAssets";
 import { Minimap, type MinimapContact } from "./Minimap";
 import { SeaChart } from "./SeaChart";
 
@@ -994,7 +995,13 @@ export function App() {
                                 <span className="slot-key" aria-hidden="true">
                                   {idx + 1}
                                 </span>
-                                {renderQuickbarIcon(ammoId)}
+                                <img
+                                  className="qb-art-icon"
+                                  src={AMMO_ICONS[ammoId]}
+                                  alt=""
+                                  width={22}
+                                  height={22}
+                                />
                                 <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
                                 {stock !== null && <span className="qb-count">{stock}</span>}
                               </button>
@@ -1020,7 +1027,13 @@ export function App() {
                                   <span className="slot-key" aria-hidden="true">
                                     {idx + 6}
                                   </span>
-                                  {renderQuickbarIcon(ammoId)}
+                                  <img
+                                    className="qb-art-icon"
+                                    src={AMMO_ICONS[ammoId]}
+                                    alt=""
+                                    width={22}
+                                    height={22}
+                                  />
                                   <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
                                   {stock !== null && <span className="qb-count">{stock}</span>}
                                 </button>

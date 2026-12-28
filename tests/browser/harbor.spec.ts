@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("captain registers in Harbor, completes quest at sea, buys Corvette & Chain Shot, persists across reload", async ({
   page,
@@ -28,7 +29,7 @@ test("captain registers in Harbor, completes quest at sea, buys Corvette & Chain
   await page.screenshot({ path: "test-results/harbor-1440.png", fullPage: true });
 
   // Accept Mate's Commission
-  await page.getByRole("tab", { name: "Harbor Master", exact: true }).click();
+  await openHarborSubmenu(page, "Port", "Quests");
   await page.getByRole("button", { name: "Accept Mate's Commission", exact: true }).click();
   await expect(page.getByRole("button", { name: "In Progress", exact: true })).toBeVisible();
 
@@ -60,18 +61,18 @@ test("captain registers in Harbor, completes quest at sea, buys Corvette & Chain
   // Return to Harbor, claim Mate's Commission -> Rank 2
   await page.getByRole("button", { name: "Return to Harbor", exact: true }).click();
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Corsair Ada");
-  await page.getByRole("tab", { name: "Harbor Master", exact: true }).click();
+  await openHarborSubmenu(page, "Port", "Quests");
   await page.getByRole("button", { name: "Claim Mate's Commission", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("Rank 2 (Mate)");
 
   // Buy Corsair Corvette
-  await page.getByRole("tab", { name: "Drydock & Shipyard", exact: true }).click();
+  await openHarborSubmenu(page, "Ship", "Hulls");
   await page.getByRole("button", { name: "Buy Corsair Corvette (200g)", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("Corsair Corvette");
   await page.screenshot({ path: "test-results/harbor-shipyard-1440.png", fullPage: true });
 
   // Buy Chain Shot
-  await page.getByRole("tab", { name: "Foundry & Magazine", exact: true }).click();
+  await openHarborSubmenu(page, "Arsenal", "Ammunition");
   await page.getByRole("button", { name: "Buy Chain Shot (15g)", exact: true }).click();
   await expect(page.getByText("Loaded 25 Chain Shot.")).toBeVisible();
 

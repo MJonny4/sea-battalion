@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("donates to Battalion treasury, inspects Doubloon ordnance, buys Grapeshot and checks live HUD", async ({
   page,
@@ -21,28 +22,32 @@ test("donates to Battalion treasury, inspects Doubloon ordnance, buys Grapeshot 
   await expect(page.locator("#harbor-doubloons")).toHaveText("0 Db");
 
   // Found Battalion -> claim Banner Raised (+75g) -> donate 50g to treasury
-  await page.getByRole("tab", { name: "Battalion", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Battalion");
   await page.getByLabel("Battalion name", { exact: true }).fill("Gold Fleet");
   await page.getByLabel("Tag (2–4 chars)", { exact: true }).fill("GOLD");
   await page.getByRole("button", { name: "Found Battalion (25g)", exact: true }).click();
   await expect(page.locator("#my-battalion-card")).toContainText("[GOLD] Gold Fleet");
 
-  await page.getByRole("tab", { name: /Commendations/, exact: false }).click();
+  await openHarborSubmenu(page, "Port", /Commendations/);
   await page.getByRole("button", { name: "Claim Banner Raised", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("100g");
 
-  await page.getByRole("tab", { name: /Battalion/, exact: false }).click();
+  await openHarborSubmenu(page, "Fleet", /Battalion/);
   await page.locator("#guild-donate-amount").fill("50");
   await page.getByRole("button", { name: "Donate Gold", exact: true }).click();
   await expect(page.locator("#guild-treasury")).toHaveText("50g");
   await expect(page.locator("#guild-doctrine")).toContainText("Tier 0 / 3");
   await page.screenshot({ path: "test-results/harbor-m7-treasury.png", fullPage: true });
 
-  // Foundry shows Doubloon 18-Pounder Demi-Cannon and Grapeshot (20g)
-  await page.getByRole("tab", { name: "Foundry & Magazine", exact: true }).click();
+  // Arsenal -> Cannons shows only cannons (including Doubloon 18-Pounder Demi-Cannon)
+  await openHarborSubmenu(page, "Arsenal", "Cannons");
   await expect(
     page.getByRole("heading", { name: "18-Pounder Admiralty Demi-Cannon", exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Grapeshot", exact: true })).toHaveCount(0);
+
+  // Arsenal -> Ammunition buys Grapeshot (20g)
+  await openHarborSubmenu(page, "Arsenal", "Ammunition");
   await page.getByRole("button", { name: "Buy Grapeshot (20g)", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("30g");
 

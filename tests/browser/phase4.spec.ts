@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("explores Phase 4 Castles, Ship Gems, Boarding Gear, Action Items and Sea Chart Action Bar", async ({
   page,
@@ -19,25 +20,55 @@ test("explores Phase 4 Castles, Ship Gems, Boarding Gear, Action Items and Sea C
   await page.getByRole("button", { name: "Sign commission", exact: true }).click();
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Captain P4");
 
-  // Drydock & Shipyard -> Castles sub-view
-  await page.getByRole("tab", { name: "Drydock & Shipyard", exact: true }).click();
-  await page.getByRole("button", { name: "Castles", exact: true }).click();
+  // Verify exact 5 top-level dropdown triggers
+  const nav = page.locator("nav.harbor-nav-bar");
+  await expect(nav.locator(".nav-group > button")).toHaveCount(5);
+
+  // Open Ship dropdown and capture screenshot while open
+  const shipTrigger = nav.locator('.nav-group[data-category="ship"] > button');
+  await shipTrigger.click();
+  await expect(nav.locator("#harbor-menu-ship")).toBeVisible();
+  await page.screenshot({ path: "test-results/harbor-nav-dropdown-1440.png", fullPage: true });
+
+  // Verify Escape closes dropdown cleanly
+  await page.keyboard.press("Escape");
+  await expect(nav.locator("#harbor-menu-ship")).toHaveCount(0);
+
+  // Ship -> Castles (strictly single-part, no Hulls/Gems switcher mixed in)
+  await openHarborSubmenu(page, "Ship", "Castles");
   await expect(page.locator("#castles-panel")).toContainText("Forecastle");
   await expect(page.locator("#castles-panel")).toContainText("Wardhouse");
+  await expect(page.locator("#gems-panel")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Hulls", exact: true })).toHaveCount(0);
   await page.screenshot({ path: "test-results/harbor-p4-castles.png", fullPage: true });
 
-  // Drydock & Shipyard -> Ship Gems sub-view
-  await page.getByRole("button", { name: "Ship Gems", exact: true }).click();
+  // Ship -> Ship Gems
+  await openHarborSubmenu(page, "Ship", "Ship Gems");
   await expect(page.locator("#gems-panel")).toContainText("Cut Ruby I");
   await expect(page.locator("#gems-panel")).toContainText("Ward Sapphire I");
 
-  // Tavern -> Boarding Gear
-  await page.getByRole("tab", { name: "Salt & Anchor Tavern", exact: true }).click();
+  // Ship -> Boarding Gear (strictly no marines mixed in)
+  await openHarborSubmenu(page, "Ship", "Boarding Gear");
   await expect(page.getByRole("heading", { name: "Boarding Axes", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Boarding Marines Squad", exact: true }),
+  ).toHaveCount(0);
 
-  // Foundry -> Action Items -> buy Black Gunpowder (25g from starting 50g)
-  await page.getByRole("tab", { name: "Foundry & Magazine", exact: true }).click();
-  await page.getByRole("button", { name: "Action Items", exact: true }).click();
+  // Mobile Harbor dropdown overflow check (390px, open dropdown)
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await shipTrigger.click();
+  await expect(nav.locator("#harbor-menu-ship")).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .toBe(true);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // Arsenal -> Action Items (strictly no cannons mixed in) -> buy Black Gunpowder (25g from starting 50g)
+  await openHarborSubmenu(page, "Arsenal", "Action Items");
+  await expect(
+    page.getByRole("heading", { name: "6-Pounder Iron Cannon", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Buy Powder (25g)", exact: true }).click();
   await expect(page.getByText("Stocked 5x Black Gunpowder.")).toBeVisible();
 

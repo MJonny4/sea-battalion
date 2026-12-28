@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("places Harbor Auction bid and loads all 5 new endgame Blender .glb models", async ({
   page,
@@ -33,16 +34,16 @@ test("places Harbor Auction bid and loads all 5 new endgame Blender .glb models"
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Bidder M7");
 
   // Found Battalion -> claim Banner Raised (+75g -> 100g total)
-  await page.getByRole("tab", { name: "Battalion", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Battalion");
   await page.getByLabel("Battalion name", { exact: true }).fill("Auction Guild");
   await page.getByLabel("Tag (2–4 chars)", { exact: true }).fill("AUCT");
   await page.getByRole("button", { name: "Found Battalion (25g)", exact: true }).click();
-  await page.getByRole("tab", { name: /Commendations/, exact: false }).click();
+  await openHarborSubmenu(page, "Port", /Commendations/);
   await page.getByRole("button", { name: "Claim Banner Raised", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("100g");
 
-  // Open Auction House & place 70g bid on Armor-Piercing Shot Crate (×40)
-  await page.getByRole("tab", { name: "Auction House", exact: true }).click();
+  // Open Market -> Auction House & place 70g bid on Armor-Piercing Shot Crate (×40)
+  await openHarborSubmenu(page, "Market", "Auction House");
   const apCard = page.locator('[data-spec-id="lot_ap_crate"]');
   await expect(apCard).toBeVisible();
   await apCard.getByRole("button", { name: "Place Bid (70g+)", exact: true }).click();

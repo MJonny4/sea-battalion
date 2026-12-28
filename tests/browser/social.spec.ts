@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats and toggles audio", async ({
   page,
@@ -27,7 +28,7 @@ test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats an
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Admiral M5");
 
   // Found Battalion [IRON] Iron Tide
-  await page.getByRole("tab", { name: "Battalion", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Battalion");
   await page.getByLabel("Battalion name", { exact: true }).fill("Iron Tide");
   await page.getByLabel("Tag (2–4 chars)", { exact: true }).fill("IRON");
   await page.getByLabel("Motto (optional)", { exact: true }).fill("Hold the shoals.");
@@ -36,7 +37,7 @@ test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats an
   await page.screenshot({ path: "test-results/harbor-m5-battalion.png", fullPage: true });
 
   // Send Harbor Mail to mate_m5
-  await page.getByRole("tab", { name: "Harbor Mail", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Harbor Mail");
   await page.getByLabel("Recipient (username or captain name)", { exact: true }).fill("mate_m5");
   await page.getByLabel("Subject", { exact: true }).fill("Convoy Orders");
   await page.getByLabel("Message", { exact: true }).fill("Meet at Lantern Cay before dusk.");
@@ -44,11 +45,11 @@ test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats an
   await expect(page.locator("#mail-outbox")).toContainText("Convoy Orders");
 
   // Verify Logbook records Battalion founding
-  await page.getByRole("tab", { name: "Logbook", exact: true }).click();
+  await openHarborSubmenu(page, "Port", "Logbook");
   await expect(page.locator("#logbook-list")).toContainText("Founded Battalion [IRON] Iron Tide");
 
   // Verify Leaderboard shows Admiral M5 & [IRON]
-  await page.getByRole("tab", { name: "Leaderboard", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Leaderboard");
   await expect(page.locator("#leaderboard-captains")).toContainText("[IRON] Admiral M5");
   await expect(page.locator("#leaderboard-guilds")).toContainText("[IRON] Iron Tide");
   await page.screenshot({ path: "test-results/harbor-m5-leaderboard.png", fullPage: true });

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("claims commendation, buys Salvage Key and AP Shot, reaches 2/2 and 3/1 The Cauldron", async ({
   page,
@@ -20,14 +21,14 @@ test("claims commendation, buys Salvage Key and AP Shot, reaches 2/2 and 3/1 The
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Commodore M6");
 
   // Found Battalion -> unlocks Banner Raised commendation
-  await page.getByRole("tab", { name: "Battalion", exact: true }).click();
+  await openHarborSubmenu(page, "Fleet", "Battalion");
   await page.getByLabel("Battalion name", { exact: true }).fill("Deep Vanguard");
   await page.getByLabel("Tag (2–4 chars)", { exact: true }).fill("DEEP");
   await page.getByRole("button", { name: "Found Battalion (25g)", exact: true }).click();
   await expect(page.locator("#my-battalion-card")).toContainText("[DEEP] Deep Vanguard");
 
   // Claim Banner Raised commendation (+75g)
-  await page.getByRole("tab", { name: /Commendations/, exact: false }).click();
+  await openHarborSubmenu(page, "Port", /Commendations/);
   await expect(page.locator("#commendations-grid")).toContainText("Banner Raised");
   await page.getByRole("button", { name: "Claim Banner Raised", exact: true }).click();
   await expect(page.locator('[data-achievement-id="battalion_founder"] button')).toHaveText(
@@ -35,8 +36,8 @@ test("claims commendation, buys Salvage Key and AP Shot, reaches 2/2 and 3/1 The
   );
   await page.screenshot({ path: "test-results/harbor-m6-commendations.png", fullPage: true });
 
-  // Buy a Salvage Key in Salvage Exchange
-  await page.getByRole("tab", { name: "Salvage Exchange", exact: true }).click();
+  // Buy a Salvage Key in Market -> Salvage Keys
+  await openHarborSubmenu(page, "Market", "Salvage Keys");
   await page.getByRole("button", { name: "Buy Salvage Key (60g)", exact: true }).click();
   await expect(page.locator("#harbor-keys")).toHaveText("1 / 20");
 

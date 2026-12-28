@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openHarborSubmenu } from "./harborNav.ts";
 
 test("hires marines in Tavern, crosses sea gates 1/1 -> 1/2 -> 2/1 and enforces PvP badge", async ({
   page,
@@ -19,14 +20,14 @@ test("hires marines in Tavern, crosses sea gates 1/1 -> 1/2 -> 2/1 and enforces 
   await page.getByRole("button", { name: "Sign commission", exact: true }).click();
   await expect(page.locator("#harbor-heading")).toContainText("Port Alder · Explorer Ada");
 
-  // Hire Boarding Marines at Salt & Anchor Tavern
-  await page.getByRole("tab", { name: "Salt & Anchor Tavern", exact: true }).click();
+  // Hire Boarding Marines in Ship -> Boarding Marines
+  await openHarborSubmenu(page, "Ship", "Boarding Marines");
   await page.getByRole("button", { name: "Hire 5 Marines (35g)", exact: true }).click();
   await expect(page.locator("#harbor-marines")).toHaveText("5 / 25");
   await page.screenshot({ path: "test-results/harbor-m4-tavern.png", fullPage: true });
 
-  // Verify Salvage Exchange tab renders cleanly
-  await page.getByRole("tab", { name: "Salvage Exchange", exact: true }).click();
+  // Verify Market -> Sails renders cleanly
+  await openHarborSubmenu(page, "Market", "Sails");
   await expect(
     page.getByRole("heading", { name: "Reinforced Linen Sails", exact: true }),
   ).toBeVisible();

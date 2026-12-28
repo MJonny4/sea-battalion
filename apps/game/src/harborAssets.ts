@@ -7,19 +7,65 @@ import type {
   ShipHullId,
 } from "@seebataillon/shared";
 
+export type HarborCategoryId = "port" | "ship" | "arsenal" | "market" | "fleet";
+
 export type HarborTab =
   | "overview"
-  | "shipyard"
-  | "foundry"
-  | "tavern"
-  | "exchange"
   | "quests"
-  | "guild"
-  | "logbook"
-  | "messages"
-  | "leaderboard"
   | "achievements"
-  | "auction";
+  | "logbook"
+  | "hulls"
+  | "castles"
+  | "gems"
+  | "specialists"
+  | "marines"
+  | "boarding_gear"
+  | "cannons"
+  | "ammo"
+  | "harpoons"
+  | "action_items"
+  | "sails"
+  | "plating"
+  | "figureheads"
+  | "salvage_keys"
+  | "auction"
+  | "guild"
+  | "messages"
+  | "leaderboard";
+
+export interface HarborNavCategory {
+  id: HarborCategoryId;
+  label: string;
+  items: readonly HarborTab[];
+}
+
+export const HARBOR_NAV_CATEGORIES: readonly HarborNavCategory[] = [
+  {
+    id: "port",
+    label: "Port",
+    items: ["overview", "quests", "achievements", "logbook"],
+  },
+  {
+    id: "ship",
+    label: "Ship",
+    items: ["hulls", "castles", "gems", "specialists", "marines", "boarding_gear"],
+  },
+  {
+    id: "arsenal",
+    label: "Arsenal",
+    items: ["cannons", "ammo", "harpoons", "action_items"],
+  },
+  {
+    id: "market",
+    label: "Market",
+    items: ["sails", "plating", "figureheads", "salvage_keys", "auction"],
+  },
+  {
+    id: "fleet",
+    label: "Fleet",
+    items: ["guild", "messages", "leaderboard"],
+  },
+];
 
 export const SHIP_PREVIEW_ICONS: Record<ShipHullId, string> = {
   ship_cutter: "/icons/ship-cutter.jpg",
@@ -119,6 +165,7 @@ export function auctionLotIcon(specId: string): string {
 }
 
 export interface DistrictMeta {
+  category: HarborCategoryId;
   ribbon: string;
   navLabel: string;
   image: string;
@@ -131,6 +178,7 @@ export interface DistrictMeta {
 
 export const DISTRICT_META: Record<HarborTab, DistrictMeta> = {
   overview: {
+    category: "port",
     ribbon: "Home Port",
     navLabel: "Overview",
     image: "/harbor/harbor.jpg",
@@ -140,68 +188,30 @@ export const DISTRICT_META: Record<HarborTab, DistrictMeta> = {
     tipBody:
       "Inspect your active warship, treasury, and crew readiness here before launching. Click Set Sail at any time to return to your last sea sector.",
   },
-  shipyard: {
-    ribbon: "Shipyard",
-    navLabel: "Drydock & Shipyard",
-    image: "/harbor/district-shipyard.jpg",
-    alt: "Wooden coastal drydock with a sailing ship hull under construction.",
-    caption: "Hull Framing · Slipway & Rigging",
-    tipTitle: "Drydock & Shipyard",
-    tipBody:
-      "Higher-tier hulls multiply hull integrity and cannon slots. Complete Harbor Master rank trials to unlock larger warships from the Corvette to the Sovereign Dreadnought.",
-  },
-  foundry: {
-    ribbon: "Weapons",
-    navLabel: "Foundry & Magazine",
-    image: "/harbor/cannon.jpg",
-    alt: "Deck cannon mounted on an oak carriage beside coiled rope and shot.",
-    caption: "Ordnance Foundry · Powder Store",
-    tipTitle: "Foundry & Magazine",
-    tipBody:
-      "Buying a stronger cannon on a full hull automatically upgrades your weakest gun slot. Pair Incendiary Shot burn ticks with Armor-Piercing Shot for tough warships.",
-  },
-  tavern: {
-    ribbon: "Tavern",
-    navLabel: "Salt & Anchor Tavern",
-    image: "/harbor/district-tavern.jpg",
-    alt: "Lantern-lit harbor tavern with oak beams, rum casks, and sea charts.",
-    caption: "Salt & Anchor · Crew Muster",
-    tipTitle: "Salt & Anchor Tavern",
-    tipBody:
-      "Hire specialists for permanent reload, speed, Gold, or repair bonuses. Boarding Marines let you grapple weakened ships at 50% HP (or 65% HP after Grapeshot).",
-  },
-  exchange: {
-    ribbon: "Merchant",
-    navLabel: "Salvage Exchange",
-    image: "/harbor/district-exchange.jpg",
-    alt: "Harbor merchant stall displaying sailcloth, copper plates, and brass keys.",
-    caption: "Harbor Trader · Ship Outfitters",
-    tipTitle: "Salvage Exchange",
-    tipBody:
-      "Outfit your vessel with sails, hull plating, and carved figureheads. Carry Salvage Keys into Sectors 2/2 and 3/1 to unlock Sunken Lockboxes for Doubloons and AP Shot.",
-  },
   quests: {
+    category: "port",
     ribbon: "Quests",
-    navLabel: "Harbor Master",
+    navLabel: "Quests",
     image: "/harbor/district-quests.jpg",
     alt: "Carved walnut desk with wax-sealed commission scrolls and brass dividers.",
     caption: "Commission Desk · Rank Trials",
-    tipTitle: "Harbor Master",
+    tipTitle: "Harbor Master Quests",
     tipBody:
-      "Hold one active commission at a time. Rank trials advance your naval commission and unlock heavier hulls in the Drydock & Shipyard.",
+      "Hold one active commission at a time. Rank trials advance your naval commission and unlock heavier hulls in Ship → Hulls.",
   },
-  guild: {
-    ribbon: "Battalion",
-    navLabel: "Battalion",
-    image: "/harbor/harbor.jpg",
-    alt: "Port Alder anchorage with friendly vessels gathered at pier.",
-    caption: "Fleet Banners · Territory Control",
-    tipTitle: "Battalion",
+  achievements: {
+    category: "port",
+    ribbon: "Medals",
+    navLabel: "Commendations",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Gilded maritime crests and salvage relics.",
+    caption: "Honors & Ribbons · Service Awards",
+    tipTitle: "Commendations",
     tipBody:
-      "Found or join a Battalion to share a tag, donate to the shared treasury, unlock Fleet Doctrine speed & repair tiers, and contest territory beacons.",
-    wide: true,
+      "Claim earned commendations here for Gold, XP, and rare Doubloons—ideal for founding your Battalion or acquiring Admiralty ordnance.",
   },
   logbook: {
+    category: "port",
     ribbon: "Logbook",
     navLabel: "Logbook",
     image: "/harbor/district-quests.jpg",
@@ -212,7 +222,185 @@ export const DISTRICT_META: Record<HarborTab, DistrictMeta> = {
       "Every battle victory, boarding salvage, Harbor purchase, auction settlement, and territory capture is inked into your permanent ledger.",
     wide: true,
   },
+  hulls: {
+    category: "ship",
+    ribbon: "Hulls",
+    navLabel: "Hulls",
+    image: "/harbor/district-shipyard.jpg",
+    alt: "Wooden coastal drydock with a sailing ship hull under construction.",
+    caption: "Hull Framing · Slipway & Rigging",
+    tipTitle: "Ship Hulls",
+    tipBody:
+      "Higher-tier hulls multiply hull integrity and cannon slots. Complete Port → Quests rank trials to unlock larger warships up to the Sovereign Dreadnought.",
+  },
+  castles: {
+    category: "ship",
+    ribbon: "Castles",
+    navLabel: "Castles",
+    image: "/harbor/district-shipyard.jpg",
+    alt: "Timber ship decks reinforced with carved castleworks.",
+    caption: "Deck Superstructure · Four Castles",
+    tipTitle: "Ship Castles",
+    tipBody:
+      "Upgrade Forecastle, Topcastle, Aftcastle, and Wardhouse modules individually. One unique module can be active per castle section.",
+  },
+  gems: {
+    category: "ship",
+    ribbon: "Ship Gems",
+    navLabel: "Ship Gems",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Faceted gemstones laid on dark timber beside brass calipers.",
+    caption: "Lapidary Bench · 5-Slot Gems",
+    tipTitle: "Ship Gems",
+    tipBody:
+      "Slot up to five gems (2 Offense, 2 Defense, 1 Special). Each equipped gem must boost a distinct stat type.",
+  },
+  specialists: {
+    category: "ship",
+    ribbon: "Specialists",
+    navLabel: "Specialists",
+    image: "/harbor/district-tavern.jpg",
+    alt: "Lantern-lit harbor tavern with oak beams, rum casks, and sea charts.",
+    caption: "Salt & Anchor · Officer Roster",
+    tipTitle: "Crew Specialists",
+    tipBody:
+      "Hire up to four permanent officers—Cannoneer, Navigator, Quartermaster, and Surgeon—for lasting reload, speed, Gold, and repair bonuses.",
+  },
+  marines: {
+    category: "ship",
+    ribbon: "Marines",
+    navLabel: "Boarding Marines",
+    image: "/harbor/district-tavern.jpg",
+    alt: "Lantern-lit harbor tavern where boarding companies muster.",
+    caption: "Boarding Company · Muster Roll",
+    tipTitle: "Boarding Marines",
+    tipBody:
+      "Boarding Marines let you grapple weakened ships at 50% HP (or 65% HP after Grapeshot) within 95 units for heavy damage and salvage Gold.",
+  },
+  boarding_gear: {
+    category: "ship",
+    ribbon: "Boarding Gear",
+    navLabel: "Boarding Gear",
+    image: "/harbor/district-tavern.jpg",
+    alt: "Boarding axes, chainmail, and flintlocks racked beside oak casks.",
+    caption: "Company Armory · Close Combat",
+    tipTitle: "Boarding Gear",
+    tipBody:
+      "Equip Boarding Axes, Chainmail, and Flintlocks to raise every marine's permanent attack and defense rating during grappling actions.",
+  },
+  cannons: {
+    category: "arsenal",
+    ribbon: "Cannons",
+    navLabel: "Cannons",
+    image: "/harbor/cannon.jpg",
+    alt: "Deck cannon mounted on an oak carriage beside coiled rope and shot.",
+    caption: "Ordnance Foundry · Broadside Guns",
+    tipTitle: "Deck Cannons",
+    tipBody:
+      "Buying a stronger cannon on a full hull automatically upgrades your weakest gun slot. Specialty guns tune reload speed, prize yields, or allied repairs.",
+  },
+  ammo: {
+    category: "arsenal",
+    ribbon: "Ammunition",
+    navLabel: "Ammunition",
+    image: "/harbor/cannon.jpg",
+    alt: "Powder magazine shelves stacked with specialty cannon shot.",
+    caption: "Powder Magazine · Cannon Shot",
+    tipTitle: "Cannon Ammunition",
+    tipBody:
+      "Switch shot types from the Sea Chart quickbar. Pair Incendiary burn ticks with Armor-Piercing, Ward-Breaker, or Repair Shot.",
+  },
+  harpoons: {
+    category: "arsenal",
+    ribbon: "Harpoons",
+    navLabel: "Harpoons",
+    image: "/harbor/cannon.jpg",
+    alt: "Swivel-mounted harpoon launchers stocked for deep-sea hunts.",
+    caption: "Whaler's Rack · Harpoon Bolts",
+    tipTitle: "Harpoons",
+    tipBody:
+      "Harpoons are required against sea monsters. Copper bolts are unlimited starters; stock Lead, Bronze Barbed, Iron, or Steel bolts for bigger hunts.",
+  },
+  action_items: {
+    category: "arsenal",
+    ribbon: "Action Items",
+    navLabel: "Action Items",
+    image: "/harbor/cannon.jpg",
+    alt: "Tactical powder horns, rockets, and sea mines prepared for launch.",
+    caption: "Tactical Locker · Active Consumables",
+    tipTitle: "Action Items",
+    tipBody:
+      "Cooldown-gated combat consumables trigger from the Sea Chart Tactical Action Bar: powder boosts, armor plates, rockets, patches, and mines.",
+  },
+  sails: {
+    category: "market",
+    ribbon: "Sails",
+    navLabel: "Sails",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Merchant sail loft stocked with canvas and storm-silk rigging.",
+    caption: "Sailmaker's Stall · Rigging",
+    tipTitle: "Sails",
+    tipBody:
+      "Upgraded sails increase base vessel speed and percentage speed multipliers across every sea sector.",
+  },
+  plating: {
+    category: "market",
+    ribbon: "Hull Plating",
+    navLabel: "Hull Plating",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Copper sheathing and iron bulkhead plates stacked at the quay.",
+    caption: "Shipwright's Stall · Armor Plates",
+    tipTitle: "Hull Plating",
+    tipBody:
+      "Copper sheathing and iron bulkheads bolt directly onto your active hull to increase maximum HP in prolonged battles.",
+  },
+  figureheads: {
+    category: "market",
+    ribbon: "Figureheads",
+    navLabel: "Figureheads",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Carved gilded prow ornaments displayed at the harbor market.",
+    caption: "Carver's Bench · Prow Ornaments",
+    tipTitle: "Figureheads",
+    tipBody:
+      "Carved figureheads crown your bow with bonus cannon damage and XP multipliers—including the rare Gilded Phoenix for Doubloons.",
+  },
+  salvage_keys: {
+    category: "market",
+    ribbon: "Salvage Keys",
+    navLabel: "Salvage Keys",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Heavy brass keys arranged for deep-sea salvage locks.",
+    caption: "Locksmith's Tray · Chest Keys",
+    tipTitle: "Salvage Keys",
+    tipBody:
+      "Carry Salvage Keys into Sectors 2/2 and 3/1 to unlock Sunken Lockboxes for rich Gold, Doubloons, XP, and Armor-Piercing Shot.",
+  },
+  auction: {
+    category: "market",
+    ribbon: "Auction",
+    navLabel: "Auction House",
+    image: "/harbor/district-exchange.jpg",
+    alt: "Merchant auction quay stacked with crates and naval fittings.",
+    caption: "Prize Court · Live Gold Bidding",
+    tipTitle: "Auction House",
+    tipBody:
+      "Bid Gold on rotating naval lots every 15 minutes. If another captain outbids you, your escrowed Gold is refunded automatically.",
+  },
+  guild: {
+    category: "fleet",
+    ribbon: "Battalion",
+    navLabel: "Battalion",
+    image: "/harbor/harbor.jpg",
+    alt: "Port Alder anchorage with friendly vessels gathered at pier.",
+    caption: "Fleet Banners · Territory Control",
+    tipTitle: "Battalion",
+    tipBody:
+      "Found or join a Battalion to share a tag, donate to the shared treasury, unlock Fleet Doctrine tiers, and build island defense towers.",
+    wide: true,
+  },
   messages: {
+    category: "fleet",
     ribbon: "Cabin",
     navLabel: "Harbor Mail",
     image: "/harbor/district-tavern.jpg",
@@ -224,6 +412,7 @@ export const DISTRICT_META: Record<HarborTab, DistrictMeta> = {
     wide: true,
   },
   leaderboard: {
+    category: "fleet",
     ribbon: "Rankings",
     navLabel: "Leaderboard",
     image: "/harbor/district-shipyard.jpg",
@@ -233,25 +422,5 @@ export const DISTRICT_META: Record<HarborTab, DistrictMeta> = {
     tipBody:
       "Admiralty standings rank captains by kills, XP, and Gold, alongside Battalions competing for total victories and territory beacons.",
     wide: true,
-  },
-  achievements: {
-    ribbon: "Medals",
-    navLabel: "Commendations",
-    image: "/harbor/district-exchange.jpg",
-    alt: "Gilded maritime crests and salvage relics.",
-    caption: "Honors & Ribbons · Service Awards",
-    tipTitle: "Commendations",
-    tipBody:
-      "Claim earned commendations here for Gold, XP, and rare Doubloons—ideal for founding your Battalion or acquiring Admiralty ordnance.",
-  },
-  auction: {
-    ribbon: "Auction",
-    navLabel: "Auction House",
-    image: "/harbor/district-exchange.jpg",
-    alt: "Merchant auction quay stacked with crates and naval fittings.",
-    caption: "Prize Court · Live Gold Bidding",
-    tipTitle: "Auction House",
-    tipBody:
-      "Bid Gold on rotating naval lots every 15 minutes. If another captain outbids you, your escrowed Gold is refunded automatically.",
   },
 };

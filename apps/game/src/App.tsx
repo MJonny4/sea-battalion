@@ -7,6 +7,7 @@ import {
   SEA,
   captainName,
   formatTargetId,
+  getHullDamageStage,
   isPointInSafeHarbor,
   isValidMapId,
   parseTargetId,
@@ -200,6 +201,7 @@ export function App() {
   const connected = phase === "connected";
   const activeMap = MAPS[activeMapId] ?? MAPS["1-1"];
   const own = captains.find(captain => captain.id === room.current?.sessionId);
+  const ownDamageStage = own ? getHullDamageStage(own.hp, own.maxHp) : "normal";
   const safeHarbor = own ? safeHarborAt(own, activeMap.islands) : null;
 
   const refreshProfile = useCallback(
@@ -871,7 +873,17 @@ export function App() {
                         <div className="dock-top-row">
                           <div className="dock-own-status">
                             <div className="dock-hp-line">
-                              <span>HP</span>
+                              <span className="dock-hp-label">
+                                HP
+                                {ownDamageStage !== "normal" && (
+                                  <span
+                                    id="hull-stage-badge"
+                                    className={`hull-stage-badge hull-${ownDamageStage}`}
+                                  >
+                                    {ownDamageStage === "demasted" ? "Demasted" : "Damaged"}
+                                  </span>
+                                )}
+                              </span>
                               <strong id="own-hp">
                                 {Math.round(own.hp)} / {Math.round(own.maxHp)} HP
                               </strong>

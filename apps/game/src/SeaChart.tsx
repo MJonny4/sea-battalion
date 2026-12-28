@@ -6,11 +6,13 @@ import {
   SEA,
   destination,
   formatTargetId,
+  getHullDamageStage,
   isValidMapId,
   parseTargetId,
   type AmmoTypeId,
   type CombatEvent,
   type CombatMode,
+  type HullDamageStage,
   type MapId,
   type Point,
 } from "@seebataillon/shared";
@@ -36,9 +38,21 @@ export interface LockedTargetBadge {
   kind: "ship" | "npc" | "monster";
 }
 
+interface MainRigNode {
+  node: THREE.Object3D;
+  baseRotX: number;
+  baseRotZ: number;
+  baseScaleY: number;
+}
+
 interface ShipView {
   root: THREE.Group;
   hull: THREE.Group;
+  shadow: THREE.Mesh;
+  baseShadowScale: number;
+  foreRigNodes: THREE.Object3D[];
+  mainRigNodes: MainRigNode[];
+  damageStage: HullDamageStage;
   ownRing: THREE.Mesh | null;
   label: THREE.Sprite;
   labelTexture: THREE.CanvasTexture;
@@ -60,6 +74,11 @@ interface ShipView {
 interface NpcView {
   root: THREE.Group;
   hull: THREE.Group;
+  shadow: THREE.Mesh;
+  baseShadowScale: number;
+  foreRigNodes: THREE.Object3D[];
+  mainRigNodes: MainRigNode[];
+  damageStage: HullDamageStage;
   hostileRing: THREE.Mesh | null;
   label: THREE.Sprite;
   labelTexture: THREE.CanvasTexture;
@@ -80,6 +99,10 @@ interface NpcView {
 interface MonsterView {
   root: THREE.Group;
   body: THREE.Group;
+  rippleA: THREE.Mesh;
+  rippleB: THREE.Mesh;
+  baseRippleScale: number;
+  wakeTimer: number;
   label: THREE.Sprite;
   labelTexture: THREE.CanvasTexture;
   labelMaterial: THREE.SpriteMaterial;
@@ -244,6 +267,45 @@ function createWaterTextures(): {
   bumpMap.repeat.set(6, 4);
 
   return { colorMap, bumpMap };
+}
+
+function createShipShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 10, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, "rgba(4, 16, 22, 0.56)");
+  grad.addColorStop(0.6, "rgba(4, 16, 22, 0.30)");
+  grad.addColorStop(1, "rgba(4, 16, 22, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createWaterRippleTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const c = size / 2;
+  ctx.strokeStyle = "rgba(225, 252, 250, 0.72)";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(c, c, 32, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(182, 240, 238, 0.48)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(c, c, 48, 0, Math.PI * 2);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function createDashedRingTexture(): THREE.CanvasTexture {
@@ -688,38 +750,64 @@ export function SeaChart({
     sharedGeometries.push(wakeGeo);
     sharedMaterials.push(wakeMat);
 
-    // Glitters InstancedMesh pool (sparkling golden chests/crates)
-    const glitterGeo = new THREE.OctahedronGeometry(7.5, 0);
+    // Grounded floating timber salvage chests & golden water-glint halo
+    const glitterGeo = new THREE.BoxGeometry(11, 7.2, 8.5);
     const glitterMat = new THREE.MeshStandardMaterial({
-      color: 0xf7d469,
-      emissive: 0x996914,
-      emissiveIntensity: 0.75,
-      roughness: 0.25,
-      metalness: 0.65,
+      color: 0xb8813f,
+      emissive: 0x5c390c,
+      emissiveIntensity: 0.42,
+      roughness: 0.56,
+      metalness: 0.25,
     });
     const glitterMesh = new THREE.InstancedMesh(glitterGeo, glitterMat, GLITTER_POOL_SIZE);
     glitterMesh.frustumCulled = false;
     for (let i = 0; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
     glitterMesh.instanceMatrix.needsUpdate = true;
-    scene.add(glitterMesh);
-    sharedGeometries.push(glitterGeo);
-    sharedMaterials.push(glitterMat);
 
-    const lockboxGeo = new THREE.BoxGeometry(14, 11, 14);
+    const haloGeo = new THREE.RingGeometry(8, 12.5, 20);
+    haloGeo.rotateX(-Math.PI / 2);
+    const glitterHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const glitterHaloMesh = new THREE.InstancedMesh(haloGeo, glitterHaloMat, GLITTER_POOL_SIZE);
+    glitterHaloMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) glitterHaloMesh.setMatrixAt(i, hiddenMatrix);
+    glitterHaloMesh.instanceMatrix.needsUpdate = true;
+    scene.add(glitterMesh, glitterHaloMesh);
+    sharedGeometries.push(glitterGeo, haloGeo);
+    sharedMaterials.push(glitterMat, glitterHaloMat);
+
+    const lockboxGeo = new THREE.BoxGeometry(14.5, 10.5, 11.5);
     const lockboxMat = new THREE.MeshStandardMaterial({
-      color: 0xa64de8,
-      emissive: 0x5c238f,
-      emissiveIntensity: 0.7,
-      roughness: 0.28,
-      metalness: 0.65,
+      color: 0x8f46d1,
+      emissive: 0x4f1f80,
+      emissiveIntensity: 0.65,
+      roughness: 0.32,
+      metalness: 0.62,
     });
     const lockboxMesh = new THREE.InstancedMesh(lockboxGeo, lockboxMat, GLITTER_POOL_SIZE);
     lockboxMesh.frustumCulled = false;
     for (let i = 0; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
     lockboxMesh.instanceMatrix.needsUpdate = true;
-    scene.add(lockboxMesh);
+
+    const lockboxHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xc97eff,
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const lockboxHaloMesh = new THREE.InstancedMesh(haloGeo, lockboxHaloMat, GLITTER_POOL_SIZE);
+    lockboxHaloMesh.frustumCulled = false;
+    for (let i = 0; i < GLITTER_POOL_SIZE; i++) lockboxHaloMesh.setMatrixAt(i, hiddenMatrix);
+    lockboxHaloMesh.instanceMatrix.needsUpdate = true;
+    scene.add(lockboxMesh, lockboxHaloMesh);
     sharedGeometries.push(lockboxGeo);
-    sharedMaterials.push(lockboxMat);
+    sharedMaterials.push(lockboxMat, lockboxHaloMat);
 
     // Cannonball & Harpoon InstancedMesh pools (ammo-colored volleys)
     const cannonballGeo = new THREE.SphereGeometry(4.2, 8, 8);
@@ -1279,9 +1367,13 @@ export function SeaChart({
     mastGeo.translate(0, 19.5, 0);
     const sailGeo = new THREE.BoxGeometry(19, 15, 1.2);
     sailGeo.translate(0, 20.5, 2.2);
-    const shadowGeo = new THREE.CircleGeometry(21, 18);
+    const shadowGeo = new THREE.PlaneGeometry(58, 72);
     shadowGeo.rotateX(-Math.PI / 2);
-    shadowGeo.scale(0.85, 1, 1.25);
+    const shadowTex = createShipShadowTexture();
+    const rippleGeo = new THREE.PlaneGeometry(52, 52);
+    rippleGeo.rotateX(-Math.PI / 2);
+    const rippleTex = createWaterRippleTexture();
+    sharedTextures.push(shadowTex, rippleTex);
 
     const serpentFallbackGeo = new THREE.TorusKnotGeometry(9, 2.8, 32, 6, 2, 3);
     serpentFallbackGeo.translate(0, 8, 0);
@@ -1295,12 +1387,19 @@ export function SeaChart({
     const npcSailMat = new THREE.MeshStandardMaterial({ color: 0x5d2520, roughness: 0.76 });
     const serpentFallbackMat = new THREE.MeshStandardMaterial({ color: 0x1e6b43, roughness: 0.45 });
     const shadowMat = new THREE.MeshBasicMaterial({
-      color: 0x071a20,
+      map: shadowTex,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const rippleMat = new THREE.MeshBasicMaterial({
+      map: rippleTex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
     });
 
-    sharedGeometries.push(hullGeo, deckGeo, mastGeo, sailGeo, shadowGeo, serpentFallbackGeo);
+    sharedGeometries.push(hullGeo, deckGeo, mastGeo, sailGeo, shadowGeo, rippleGeo, serpentFallbackGeo);
     sharedMaterials.push(
       ownHullMat,
       otherHullMat,
@@ -1311,24 +1410,85 @@ export function SeaChart({
       npcSailMat,
       serpentFallbackMat,
       shadowMat,
+      rippleMat,
     );
 
     function createBlockoutHull(variant: "own" | "other" | "npc"): THREE.Group {
       const hull = new THREE.Group();
       hull.scale.setScalar(1.25);
-      hull.add(
-        new THREE.Mesh(
-          hullGeo,
-          variant === "own" ? ownHullMat : variant === "npc" ? npcHullMat : otherHullMat,
-        ),
-        new THREE.Mesh(deckGeo, deckMat),
+      const rig = new THREE.Group();
+      rig.name = "RigMain_Fallback";
+      rig.add(
         new THREE.Mesh(mastGeo, deckMat),
         new THREE.Mesh(
           sailGeo,
           variant === "own" ? ownSailMat : variant === "npc" ? npcSailMat : otherSailMat,
         ),
       );
+      hull.add(
+        new THREE.Mesh(
+          hullGeo,
+          variant === "own" ? ownHullMat : variant === "npc" ? npcHullMat : otherHullMat,
+        ),
+        new THREE.Mesh(deckGeo, deckMat),
+        rig,
+      );
       return hull;
+    }
+
+    function extractRigNodes(group: THREE.Group): {
+      foreRigNodes: THREE.Object3D[];
+      mainRigNodes: MainRigNode[];
+    } {
+      const foreRigNodes: THREE.Object3D[] = [];
+      const mainRigNodes: MainRigNode[] = [];
+      group.traverse(child => {
+        if (child.name === "RigFore_Group") {
+          foreRigNodes.push(child);
+        } else if (/^RigMain_Group_\d+$/.test(child.name) || child.name === "RigMain_Fallback") {
+          mainRigNodes.push({
+            node: child,
+            baseRotX: child.rotation.x,
+            baseRotZ: child.rotation.z,
+            baseScaleY: child.scale.y,
+          });
+        }
+      });
+      return { foreRigNodes, mainRigNodes };
+    }
+
+    function applyHullDamageVisuals(
+      view: {
+        foreRigNodes: THREE.Object3D[];
+        mainRigNodes: MainRigNode[];
+        shadow: THREE.Mesh;
+        baseShadowScale: number;
+        damageStage: HullDamageStage;
+      },
+      stage: HullDamageStage,
+    ) {
+      if (view.damageStage === stage) return;
+      view.damageStage = stage;
+      for (const fore of view.foreRigNodes) {
+        fore.visible = stage !== "demasted";
+      }
+      for (const entry of view.mainRigNodes) {
+        if (stage === "demasted") {
+          entry.node.rotation.z = entry.baseRotZ + 0.64;
+          entry.node.rotation.x = entry.baseRotX + 0.22;
+          entry.node.scale.y = entry.baseScaleY * 0.7;
+        } else if (stage === "damaged") {
+          entry.node.rotation.z = entry.baseRotZ + 0.09;
+          entry.node.rotation.x = entry.baseRotX;
+          entry.node.scale.y = entry.baseScaleY * 0.94;
+        } else {
+          entry.node.rotation.z = entry.baseRotZ;
+          entry.node.rotation.x = entry.baseRotX;
+          entry.node.scale.y = entry.baseScaleY;
+        }
+      }
+      const sMult = stage === "demasted" ? 0.66 : stage === "damaged" ? 0.9 : 1.0;
+      view.shadow.scale.setScalar(view.baseShadowScale * sMult);
     }
 
     function applyLabelScale(label: THREE.Sprite, texture: THREE.CanvasTexture, height = 28) {
@@ -1374,6 +1534,17 @@ export function SeaChart({
       view.modelMaterials = ownedMaterials;
       view.usingGlb = true;
       view.assetId = assetId;
+      const rigs = extractRigNodes(group);
+      view.foreRigNodes = rigs.foreRigNodes;
+      view.mainRigNodes = rigs.mainRigNodes;
+      view.baseShadowScale =
+        assetId === "ship_dreadnought" ? 1.32 : assetId === "ship_frigate" ? 1.16 : 1.0;
+      const targetStage = getHullDamageStage(view.lastHp, view.lastMaxHp);
+      view.damageStage = "normal";
+      applyHullDamageVisuals(view, targetStage);
+      view.shadow.scale.setScalar(
+        view.baseShadowScale * (targetStage === "demasted" ? 0.66 : targetStage === "damaged" ? 0.9 : 1.0),
+      );
       view.root.add(view.hull);
     }
 
@@ -1385,6 +1556,16 @@ export function SeaChart({
       view.hull.rotation.y = view.yaw;
       view.modelMaterials = ownedMaterials;
       view.usingGlb = true;
+      const rigs = extractRigNodes(group);
+      view.foreRigNodes = rigs.foreRigNodes;
+      view.mainRigNodes = rigs.mainRigNodes;
+      view.baseShadowScale = view.tier >= 3 ? 1.42 : view.tier >= 2 ? 1.12 : 0.94;
+      const targetStage = getHullDamageStage(view.lastHp, view.lastMaxHp);
+      view.damageStage = "normal";
+      applyHullDamageVisuals(view, targetStage);
+      view.shadow.scale.setScalar(
+        view.baseShadowScale * (targetStage === "demasted" ? 0.66 : targetStage === "damaged" ? 0.9 : 1.0),
+      );
       view.root.add(view.hull);
     }
 
@@ -1413,7 +1594,10 @@ export function SeaChart({
       root.position.set(x, 0, z);
 
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-      shadow.position.y = 0.2;
+      shadow.position.set(11, 0.22, -13);
+      const baseShadowScale =
+        assetId === "ship_dreadnought" ? 1.32 : assetId === "ship_frigate" ? 1.16 : 1.0;
+      shadow.scale.setScalar(baseShadowScale);
       root.add(shadow);
 
       let ownRing: THREE.Mesh | null = null;
@@ -1424,6 +1608,7 @@ export function SeaChart({
       }
 
       const hull = createBlockoutHull(own ? "own" : "other");
+      const fallbackRigs = extractRigNodes(hull);
       root.add(hull);
 
       const displayText = formatShipLabel(name, guildTag, own);
@@ -1444,6 +1629,11 @@ export function SeaChart({
       const view: ShipView = {
         root,
         hull,
+        shadow,
+        baseShadowScale,
+        foreRigNodes: fallbackRigs.foreRigNodes,
+        mainRigNodes: fallbackRigs.mainRigNodes,
+        damageStage: "normal",
         ownRing,
         label,
         labelTexture,
@@ -1463,6 +1653,7 @@ export function SeaChart({
       };
       const cachedShip = registry.getCached(assetId);
       if (cachedShip) attachShipModel(view, cachedShip, assetId);
+      else applyHullDamageVisuals(view, getHullDamageStage(hp, maxHp));
       return view;
     }
 
@@ -1480,7 +1671,9 @@ export function SeaChart({
       root.position.set(x, 0, z);
 
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-      shadow.position.y = 0.2;
+      shadow.position.set(11, 0.22, -13);
+      const baseShadowScale = tier >= 3 ? 1.42 : tier >= 2 ? 1.12 : 0.94;
+      shadow.scale.setScalar(baseShadowScale);
       root.add(shadow);
 
       const hostileRing = new THREE.Mesh(
@@ -1492,6 +1685,7 @@ export function SeaChart({
       root.add(hostileRing);
 
       const hull = createBlockoutHull("npc");
+      const fallbackRigs = extractRigNodes(hull);
       root.add(hull);
 
       const displayName = name;
@@ -1512,6 +1706,11 @@ export function SeaChart({
       const view: NpcView = {
         root,
         hull,
+        shadow,
+        baseShadowScale,
+        foreRigNodes: fallbackRigs.foreRigNodes,
+        mainRigNodes: fallbackRigs.mainRigNodes,
+        damageStage: "normal",
         hostileRing,
         label,
         labelTexture,
@@ -1530,6 +1729,7 @@ export function SeaChart({
       };
       const cached = registry.getCached(assetId);
       if (cached) attachNpcModel(view, cached);
+      else applyHullDamageVisuals(view, getHullDamageStage(hp, maxHp));
       return view;
     }
 
@@ -1544,9 +1744,20 @@ export function SeaChart({
       const root = new THREE.Group();
       root.position.set(x, 0, z);
 
+      const baseRippleScale =
+        assetId === "monster_leviathan" ? 1.48 : assetId === "monster_octopod" ? 1.24 : 0.96;
       const shadow = new THREE.Mesh(shadowGeo, shadowMat);
-      shadow.position.y = 0.2;
+      shadow.position.set(6, 0.2, -6);
+      shadow.scale.setScalar(baseRippleScale * 0.72);
       root.add(shadow);
+
+      const rippleA = new THREE.Mesh(rippleGeo, rippleMat);
+      rippleA.position.y = 0.34;
+      rippleA.scale.setScalar(baseRippleScale);
+      const rippleB = new THREE.Mesh(rippleGeo, rippleMat);
+      rippleB.position.y = 0.36;
+      rippleB.scale.setScalar(baseRippleScale * 0.75);
+      root.add(rippleA, rippleB);
 
       const body = new THREE.Group();
       body.add(new THREE.Mesh(serpentFallbackGeo, serpentFallbackMat));
@@ -1565,6 +1776,10 @@ export function SeaChart({
       const view: MonsterView = {
         root,
         body,
+        rippleA,
+        rippleB,
+        baseRippleScale,
+        wakeTimer: 0,
         label,
         labelTexture,
         labelMaterial,
@@ -1936,21 +2151,26 @@ export function SeaChart({
             applyLabelScale(view.label, view.labelTexture, 28);
           }
 
-          if (ship.hp > 0 && ship.maxHp > 0 && ship.hp / ship.maxHp <= 0.55) {
+          const shipStage = getHullDamageStage(ship.hp, ship.maxHp);
+          applyHullDamageVisuals(view, shipStage);
+
+          if (ship.hp > 0 && shipStage !== "normal") {
             view.fireTimer += delta;
-            if (view.fireTimer >= 0.14) {
+            const interval = shipStage === "demasted" ? 0.08 : 0.16;
+            if (view.fireTimer >= interval) {
               view.fireTimer = 0;
-              const jx = (Math.random() - 0.5) * 14;
-              const jz = (Math.random() - 0.5) * 14;
+              const jx = (Math.random() - 0.5) * 16;
+              const jz = (Math.random() - 0.5) * 16;
+              const flameScale = shipStage === "demasted" ? 1.35 : 0.9;
               spawnFire(
                 view.root.position.x + jx,
                 10,
                 view.root.position.z + jz,
                 Math.random() < 0.45 ? 0xffc63b : 0xff6a1a,
-                0.9 + Math.random() * 0.4,
+                flameScale + Math.random() * 0.4,
               );
-              if (Math.random() < 0.55) {
-                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x4b4642, 0.5, 1.5, 0.85, 20);
+              if (shipStage === "demasted" || Math.random() < 0.55) {
+                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x3b3633, 0.55, 1.75, 0.92, 22);
               }
             }
           }
@@ -1977,9 +2197,10 @@ export function SeaChart({
             view.wakeTimer = 0;
           }
 
+          const shipList = shipStage === "demasted" ? 0.12 : shipStage === "damaged" ? 0.05 : 0;
           view.hull.rotation.y = view.yaw;
           view.hull.position.y = Math.sin(elapsed * 2.2 + view.phase) * 0.65;
-          view.hull.rotation.z = Math.sin(elapsed * 1.8 + view.phase) * 0.04;
+          view.hull.rotation.z = Math.sin(elapsed * 1.8 + view.phase) * 0.04 + shipList;
 
           if (own) {
             hasOwn = true;
@@ -2030,21 +2251,26 @@ export function SeaChart({
             applyLabelScale(view.label, view.labelTexture, npc.tier >= 3 ? 34 : 26);
           }
 
-          if (npc.hp > 0 && npc.maxHp > 0 && npc.hp / npc.maxHp <= 0.55) {
+          const npcStage = getHullDamageStage(npc.hp, npc.maxHp);
+          applyHullDamageVisuals(view, npcStage);
+
+          if (npc.hp > 0 && npcStage !== "normal") {
             view.fireTimer += delta;
-            if (view.fireTimer >= 0.16) {
+            const interval = npcStage === "demasted" ? 0.09 : 0.16;
+            if (view.fireTimer >= interval) {
               view.fireTimer = 0;
-              const jx = (Math.random() - 0.5) * 14;
-              const jz = (Math.random() - 0.5) * 14;
+              const jx = (Math.random() - 0.5) * 16;
+              const jz = (Math.random() - 0.5) * 16;
+              const flameScale = npcStage === "demasted" ? 1.35 : 0.85;
               spawnFire(
                 view.root.position.x + jx,
                 10,
                 view.root.position.z + jz,
                 Math.random() < 0.4 ? 0xffc63b : 0xff6a1a,
-                0.85 + Math.random() * 0.45,
+                flameScale + Math.random() * 0.45,
               );
-              if (Math.random() < 0.55) {
-                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x4b4642, 0.5, 1.5, 0.85, 20);
+              if (npcStage === "demasted" || Math.random() < 0.55) {
+                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x3b3633, 0.55, 1.75, 0.92, 22);
               }
             }
           }
@@ -2067,9 +2293,10 @@ export function SeaChart({
               );
             }
           }
+          const npcList = npcStage === "demasted" ? 0.12 : npcStage === "damaged" ? 0.05 : 0;
           view.hull.rotation.y = view.yaw;
           view.hull.position.y = Math.sin(elapsed * 2.0 + view.phase) * 0.65;
-          view.hull.rotation.z = Math.sin(elapsed * 1.6 + view.phase) * 0.045;
+          view.hull.rotation.z = Math.sin(elapsed * 1.6 + view.phase) * 0.045 + npcList;
         }
       }
 
@@ -2115,13 +2342,26 @@ export function SeaChart({
           if (dist > 2) {
             const targetYaw = Math.atan2(moveDx, moveDz);
             view.yaw += shortestAngleDiff(view.yaw, targetYaw) * Math.min(1, delta * 5);
+            view.wakeTimer += delta;
+            if (view.wakeTimer >= 0.24) {
+              view.wakeTimer = 0;
+              spawnWake(
+                view.root.position.x - Math.sin(view.yaw) * 14,
+                view.root.position.z - Math.cos(view.yaw) * 14,
+              );
+            }
           }
           view.body.rotation.y = view.yaw + Math.sin(elapsed * 2.4 + view.phase) * 0.1;
           const mScale =
             view.assetId === "monster_serpent" && monster.maxHp >= 170 ? 1.25 : 1.0;
           view.body.scale.setScalar(mScale);
-          view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.4 - 0.5;
+          view.body.position.y = Math.sin(elapsed * 2.8 + view.phase) * 1.15 - 1.8;
           view.body.rotation.x = Math.sin(elapsed * 2.2 + view.phase) * 0.06;
+
+          const ripA = 0.85 + ((elapsed * 0.55 + view.phase) % 1) * 0.45;
+          const ripB = 0.85 + ((elapsed * 0.55 + view.phase + 0.5) % 1) * 0.45;
+          view.rippleA.scale.setScalar(view.baseRippleScale * ripA);
+          view.rippleB.scale.setScalar(view.baseRippleScale * ripB);
         }
       }
 
@@ -2162,39 +2402,69 @@ export function SeaChart({
         rangeRing.visible = false;
       }
 
-      // Update Drift / Wreck Glitters & Sunken Lockboxes InstancedMeshes
+      // Update grounded floating timber salvage chests & Sunken Lockboxes
       let gIdx = 0;
       let lbIdx = 0;
       if (glitters) {
         for (const glitter of glitters.values()) {
           if (glitter.kind === "lockbox") {
             if (lbIdx >= GLITTER_POOL_SIZE) continue;
-            const bob = 6.5 + Math.sin(elapsed * 2.6 + lbIdx) * 2.0;
+            const bob = 4.2 + Math.sin(elapsed * 2.2 + lbIdx) * 1.1;
             tempPos.set(glitter.x, bob, glitter.y);
-            tempEuler.set(0, elapsed * 0.9 + lbIdx, Math.sin(elapsed * 1.6 + lbIdx) * 0.14);
+            tempEuler.set(
+              Math.sin(elapsed * 1.5 + lbIdx) * 0.12,
+              lbIdx * 0.8 + Math.sin(elapsed * 0.45 + lbIdx) * 0.25,
+              Math.cos(elapsed * 1.3 + lbIdx) * 0.1,
+            );
             tempQuat.setFromEuler(tempEuler);
             tempScale.set(1, 1, 1);
             tempMatrix.compose(tempPos, tempQuat, tempScale);
             lockboxMesh.setMatrixAt(lbIdx, tempMatrix);
+
+            const hpulse = 1.05 + Math.sin(elapsed * 3.0 + lbIdx) * 0.2;
+            tempPos.set(glitter.x, 0.36, glitter.y);
+            tempQuat.identity();
+            tempScale.set(hpulse, 1, hpulse);
+            tempMatrix.compose(tempPos, tempQuat, tempScale);
+            lockboxHaloMesh.setMatrixAt(lbIdx, tempMatrix);
             lbIdx++;
             continue;
           }
           if (gIdx >= GLITTER_POOL_SIZE) continue;
-          const bob = 4.5 + Math.sin(elapsed * 3.5 + gIdx) * 2.2;
-          const s = glitter.kind === "wreck" ? 1.35 : 0.95;
+          const bob = 3.2 + Math.sin(elapsed * 2.6 + gIdx) * 0.9;
+          const s = glitter.kind === "wreck" ? 1.25 : 0.95;
           tempPos.set(glitter.x, bob, glitter.y);
-          tempEuler.set(0, elapsed * 1.8 + gIdx, Math.sin(elapsed * 2 + gIdx) * 0.25);
+          tempEuler.set(
+            Math.sin(elapsed * 1.8 + gIdx) * 0.1,
+            gIdx * 1.1 + Math.sin(elapsed * 0.5 + gIdx) * 0.2,
+            Math.cos(elapsed * 1.5 + gIdx) * 0.08,
+          );
           tempQuat.setFromEuler(tempEuler);
           tempScale.set(s, s, s);
           tempMatrix.compose(tempPos, tempQuat, tempScale);
           glitterMesh.setMatrixAt(gIdx, tempMatrix);
+
+          const gpulse = (glitter.kind === "wreck" ? 1.22 : 0.92) + Math.sin(elapsed * 3.4 + gIdx) * 0.18;
+          tempPos.set(glitter.x, 0.36, glitter.y);
+          tempQuat.identity();
+          tempScale.set(gpulse, 1, gpulse);
+          tempMatrix.compose(tempPos, tempQuat, tempScale);
+          glitterHaloMesh.setMatrixAt(gIdx, tempMatrix);
           gIdx++;
         }
       }
-      for (let i = gIdx; i < GLITTER_POOL_SIZE; i++) glitterMesh.setMatrixAt(i, hiddenMatrix);
-      for (let i = lbIdx; i < GLITTER_POOL_SIZE; i++) lockboxMesh.setMatrixAt(i, hiddenMatrix);
+      for (let i = gIdx; i < GLITTER_POOL_SIZE; i++) {
+        glitterMesh.setMatrixAt(i, hiddenMatrix);
+        glitterHaloMesh.setMatrixAt(i, hiddenMatrix);
+      }
+      for (let i = lbIdx; i < GLITTER_POOL_SIZE; i++) {
+        lockboxMesh.setMatrixAt(i, hiddenMatrix);
+        lockboxHaloMesh.setMatrixAt(i, hiddenMatrix);
+      }
       glitterMesh.instanceMatrix.needsUpdate = true;
+      glitterHaloMesh.instanceMatrix.needsUpdate = true;
       lockboxMesh.instanceMatrix.needsUpdate = true;
+      lockboxHaloMesh.instanceMatrix.needsUpdate = true;
 
       // Update projectiles
       let projDirty = false;

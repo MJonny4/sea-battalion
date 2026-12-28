@@ -629,7 +629,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       { x: 1420, y: 680 },
     ],
     lockboxes: [
-      { x: 860, y: 500 },
+      { x: 720, y: 500 },
       { x: 1360, y: 500 },
     ],
   },

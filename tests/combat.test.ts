@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   COMBAT,
+  HULL_DAMAGE,
   MAPS,
   MAP_1_1,
   NPC_ARCHETYPES,
@@ -10,6 +11,8 @@ import {
   computeDamage,
   computeShipStats,
   formatTargetId,
+  getHullDamageStage,
+  hullDamageSpeedFactor,
   parseTargetId,
   safeHarborRespawnPoint,
   validateBoardCommand,
@@ -190,5 +193,24 @@ describe("combat rules", () => {
       dist > NPC_ARCHETYPES.renegade_commodore.aggroRadius,
       `Expected boss spawn dist (${dist}) > aggroRadius (${NPC_ARCHETYPES.renegade_commodore.aggroRadius})`,
     );
+  });
+
+  it("classifies 3-stage hull damage and scales speed cleanly", () => {
+    assert.equal(getHullDamageStage(100, 100), "normal");
+    assert.equal(hullDamageSpeedFactor(100, 100), 1);
+
+    assert.equal(getHullDamageStage(51, 100), "normal");
+    assert.equal(getHullDamageStage(50, 100), "damaged");
+    assert.equal(hullDamageSpeedFactor(50, 100), HULL_DAMAGE.damagedSpeedFactor);
+
+    assert.equal(getHullDamageStage(26, 100), "damaged");
+    assert.equal(getHullDamageStage(25, 100), "demasted");
+    assert.equal(hullDamageSpeedFactor(25, 100), HULL_DAMAGE.demastedSpeedFactor);
+
+    assert.equal(getHullDamageStage(10, 100), "demasted");
+    assert.equal(hullDamageSpeedFactor(10, 100), HULL_DAMAGE.demastedSpeedFactor);
+
+    assert.equal(getHullDamageStage(50, 0), "normal");
+    assert.equal(hullDamageSpeedFactor(50, 0), 1);
   });
 });

@@ -23,6 +23,7 @@ import {
   computeShipStats,
   destination,
   formatTargetId,
+  hullDamageSpeedFactor,
   isPointInSafeHarbor,
   isValidMapId,
   parseTargetId,
@@ -1091,7 +1092,9 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
       const prevX = ship.x;
       const prevY = ship.y;
-      const speedMult = this.simTimeMs < rt.slowUntilMs ? rt.slowFactor : 1;
+      const speedMult =
+        (this.simTimeMs < rt.slowUntilMs ? rt.slowFactor : 1) *
+        hullDamageSpeedFactor(ship.hp, ship.maxHp);
       stepMovement(ship, dt, this.mapDef.islands, rt.speed * speedMult);
       if (Math.hypot(ship.x - prevX, ship.y - prevY) > 0.01) {
         ship.repairing = false;
@@ -1779,7 +1782,9 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       const rt = this.npcRuntime.get(id);
       if (!rt) continue;
       const spec = NPC_ARCHETYPES[rt.archetype];
-      const speedMult = this.simTimeMs < rt.slowUntilMs ? rt.slowFactor : 1;
+      const speedMult =
+        (this.simTimeMs < rt.slowUntilMs ? rt.slowFactor : 1) *
+        hullDamageSpeedFactor(npc.hp, npc.maxHp);
 
       let targetShip = npc.targetSessionId ? this.state.ships.get(npc.targetSessionId) : undefined;
       if (

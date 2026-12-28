@@ -2385,3 +2385,32 @@ footer {
     grid-column: 1 / -1;
   }
 }
+
+/* Phase 3: Hull Damage Stage badge */
+.dock-hp-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hull-stage-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+
+.hull-damaged {
+  background: #614111;
+  color: #ffd97d;
+  border: 1px solid #d8a136;
+}
+
+.hull-demasted {
+  background: #661b15;
+  color: #ffc5be;
+  border: 1px solid #e84e3d;
+}

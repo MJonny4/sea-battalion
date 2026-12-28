@@ -165,10 +165,13 @@ export function stepMovement(
 export { Ship, NpcShip, SeaMonster, Glitter, SeaState } from "./state.js";
 export {
   COMBAT,
+  HULL_DAMAGE,
   NPC_ARCHETYPES,
   MONSTER_ARCHETYPES,
   formatTargetId,
   parseTargetId,
+  getHullDamageStage,
+  hullDamageSpeedFactor,
   validateSelectTarget,
   validateCombatMode,
   validateRepairToggle,
@@ -181,6 +184,7 @@ export {
   safeHarborRespawnPoint,
   type TargetKind,
   type CombatMode,
+  type HullDamageStage,
   type NpcArchetypeId,
   type MonsterArchetypeId,
   type NpcArchetype,

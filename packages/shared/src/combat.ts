@@ -3,6 +3,29 @@ import type { MapId } from "./maps.js";
 
 export type TargetKind = "ship" | "npc" | "monster";
 export type CombatMode = "none" | "cannon" | "harpoon";
+export type HullDamageStage = "normal" | "damaged" | "demasted";
+
+export const HULL_DAMAGE = {
+  damagedThreshold: 0.5,
+  demastedThreshold: 0.25,
+  damagedSpeedFactor: 0.84,
+  demastedSpeedFactor: 0.62,
+} as const;
+
+export function getHullDamageStage(hp: number, maxHp: number): HullDamageStage {
+  if (maxHp <= 0) return "normal";
+  const ratio = hp / maxHp;
+  if (ratio <= HULL_DAMAGE.demastedThreshold) return "demasted";
+  if (ratio <= HULL_DAMAGE.damagedThreshold) return "damaged";
+  return "normal";
+}
+
+export function hullDamageSpeedFactor(hp: number, maxHp: number): number {
+  const stage = getHullDamageStage(hp, maxHp);
+  if (stage === "demasted") return HULL_DAMAGE.demastedSpeedFactor;
+  if (stage === "damaged") return HULL_DAMAGE.damagedSpeedFactor;
+  return 1;
+}
 export type NpcArchetypeId =
   | "reef_skiff"
   | "salt_raider"

@@ -3230,6 +3230,14 @@ button.chart-ruler-left:hover:enabled {
   line-height: 1;
 }
 
+.chart-pan-edge--south .chart-pan-glyph {
+  transform: translateY(-3.5px);
+}
+
+.chart-pan-edge--east .chart-pan-glyph {
+  transform: translateY(-1px);
+}
+
 .chart-pan-corner {
   z-index: 9;
   width: 26px;

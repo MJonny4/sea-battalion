@@ -259,7 +259,7 @@ function createWaterTextures(): {
   colorMap.colorSpace = THREE.SRGBColorSpace;
   colorMap.wrapS = THREE.RepeatWrapping;
   colorMap.wrapT = THREE.RepeatWrapping;
-  colorMap.repeat.set(42, 42);
+  colorMap.repeat.set(46.3, 46.3);
 
   // Seamless tangent-space normal map from wave height gradients
   const normCanvas = document.createElement("canvas");
@@ -289,7 +289,7 @@ function createWaterTextures(): {
   const normalMap = new THREE.CanvasTexture(normCanvas);
   normalMap.wrapS = THREE.RepeatWrapping;
   normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.repeat.set(34, 34);
+  normalMap.repeat.set(37.5, 37.5);
 
   return { colorMap, normalMap };
 }
@@ -524,6 +524,7 @@ const HOTKEY_AMMO: readonly AmmoTypeId[] = [
   "barbed_harpoon",
 ];
 const RULER_CELL_SIZE = 100;
+const PAN_BAR_PX = 26;
 
 function formatRowLabel(index: number): string {
   const clamped = Math.max(0, Math.min(77, index));
@@ -790,7 +791,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
     normalMap.anisotropy = maxAnisotropy;
     sharedTextures.push(colorMap, normalMap);
 
-    const oceanGeo = new THREE.PlaneGeometry(SEA.width, SEA.height);
+    const oceanGeo = new THREE.PlaneGeometry(SEA.width + 800, SEA.height + 800);
     oceanGeo.rotateX(-Math.PI / 2);
     const oceanMat = new THREE.MeshStandardMaterial({
       map: colorMap,
@@ -3079,10 +3080,16 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
         projectionChanged = true;
       }
 
+      const stageW = Math.max(1, target.clientWidth);
+      const stageH = Math.max(1, target.clientHeight);
       const visibleHalfW = baseHalfW / camera.zoom;
       const visibleHalfZ = baseHalfH / camera.zoom / sinTheta;
-      const maxOffsetX = Math.max(0, SEA.width / 2 - visibleHalfW);
-      const maxOffsetZ = Math.max(0, SEA.height / 2 - visibleHalfZ);
+      const innerRatioX = Math.max(0.2, (stageW - PAN_BAR_PX * 2) / stageW);
+      const innerRatioZ = Math.max(0.2, (stageH - PAN_BAR_PX * 2) / stageH);
+      const innerHalfW = visibleHalfW * innerRatioX;
+      const innerHalfZ = visibleHalfZ * innerRatioZ;
+      const maxOffsetX = Math.max(0, SEA.width / 2 - innerHalfW);
+      const maxOffsetZ = Math.max(0, SEA.height / 2 - innerHalfZ);
       const minFocusX = centerX - maxOffsetX;
       const maxFocusX = centerX + maxOffsetX;
       const minFocusZ = centerZ - maxOffsetZ;
@@ -3133,12 +3140,12 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
       fowUniforms.uVisionRadius.value += (ownVision - fowUniforms.uVisionRadius.value) * Math.min(1, delta * 8);
 
       // Update live camera-viewport rectangle inside the Minimap (zero React re-renders)
-      const visW = (baseHalfW * 2) / camera.zoom;
-      const visH = (baseHalfH * 2) / camera.zoom / sinTheta;
-      const minVisX = focusX - visW / 2;
-      const maxVisX = focusX + visW / 2;
-      const minVisZ = focusZ - visH / 2;
-      const maxVisZ = focusZ + visH / 2;
+      const visW = innerHalfW * 2;
+      const visH = innerHalfZ * 2;
+      const minVisX = focusX - innerHalfW;
+      const maxVisX = focusX + innerHalfW;
+      const minVisZ = focusZ - innerHalfZ;
+      const maxVisZ = focusZ + innerHalfZ;
 
       const rectEl = viewportRefHolder.current?.current;
       if (rectEl) {
@@ -3174,16 +3181,12 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           topCanvas.width = Math.round(topW * dpr);
           topCanvas.height = Math.round(topH * dpr);
         }
-        const stageW = Math.max(1, target.clientWidth);
-        const stageH = Math.max(1, target.clientHeight);
-        const padX = (26 / stageW) * visW;
-        const rulerMinX = minVisX + padX;
-        const rulerMaxX = maxVisX - padX;
-        const rulerSpanX = Math.max(1, rulerMaxX - rulerMinX);
-        const padZ = (26 / stageH) * visH;
-        const rulerMinZ = minVisZ + padZ;
-        const rulerMaxZ = maxVisZ - padZ;
-        const rulerSpanZ = Math.max(1, rulerMaxZ - rulerMinZ);
+        const rulerMinX = minVisX;
+        const rulerMaxX = maxVisX;
+        const rulerSpanX = Math.max(1, visW);
+        const rulerMinZ = minVisZ;
+        const rulerMaxZ = maxVisZ;
+        const rulerSpanZ = Math.max(1, visH);
 
         const tctx = topCanvas.getContext("2d");
         if (tctx) {

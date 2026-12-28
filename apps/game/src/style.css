@@ -32,6 +32,8 @@
 
 * {
   box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
 }
 
 body {
@@ -3146,6 +3148,8 @@ footer {
   font-weight: 700;
   line-height: 1;
   box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
 }
 
 .chart-pan-edge:focus,
@@ -3174,6 +3178,7 @@ button.chart-pan-edge:hover:enabled {
   left: 26px;
   right: 26px;
   height: 26px;
+  max-height: 26px;
   background: rgba(9, 33, 60, 0.74);
   border-bottom: 1px solid rgba(140, 185, 220, 0.36);
   cursor: n-resize;
@@ -3188,6 +3193,7 @@ button.chart-ruler-top:hover:enabled {
   bottom: 26px;
   left: 0;
   width: 26px;
+  max-width: 26px;
   background: rgba(9, 33, 60, 0.74);
   border-right: 1px solid rgba(140, 185, 220, 0.36);
   cursor: w-resize;
@@ -3202,6 +3208,7 @@ button.chart-ruler-left:hover:enabled {
   bottom: 26px;
   right: 0;
   width: 26px;
+  max-width: 26px;
   border-left: 1px solid rgba(140, 185, 220, 0.36);
   cursor: e-resize;
 }
@@ -3211,6 +3218,7 @@ button.chart-ruler-left:hover:enabled {
   right: 26px;
   bottom: 0;
   height: 26px;
+  max-height: 26px;
   border-top: 1px solid rgba(140, 185, 220, 0.36);
   cursor: s-resize;
 }
@@ -3226,6 +3234,8 @@ button.chart-ruler-left:hover:enabled {
   z-index: 9;
   width: 26px;
   height: 26px;
+  max-width: 26px;
+  max-height: 26px;
   background: rgba(9, 33, 60, 0.56);
   font-size: 12px;
 }

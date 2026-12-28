@@ -636,7 +636,7 @@ export function SeaChart({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.setAttribute("aria-hidden", "true");
     target.append(renderer.domElement);
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -677,7 +677,7 @@ export function SeaChart({
             `float fowDist = length(vFowWorldPos.xz - uVisionPos.xz);
 float fowMask = smoothstep(uVisionRadius - 75.0, uVisionRadius + 95.0, fowDist);
 float fowLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
-vec3 fowMuted = vec3(fowLuma) * vec3(0.56, 0.66, 0.78);
+vec3 fowMuted = vec3(fowLuma) * vec3(0.64, 0.73, 0.83);
 gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
 #include <dithering_fragment>`,
           );
@@ -3174,32 +3174,39 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           topCanvas.width = Math.round(topW * dpr);
           topCanvas.height = Math.round(topH * dpr);
         }
+        const stageW = Math.max(1, target.clientWidth);
+        const stageH = Math.max(1, target.clientHeight);
+        const padX = (26 / stageW) * visW;
+        const rulerMinX = minVisX + padX;
+        const rulerMaxX = maxVisX - padX;
+        const rulerSpanX = Math.max(1, rulerMaxX - rulerMinX);
+        const padZ = (26 / stageH) * visH;
+        const rulerMinZ = minVisZ + padZ;
+        const rulerMaxZ = maxVisZ - padZ;
+        const rulerSpanZ = Math.max(1, rulerMaxZ - rulerMinZ);
+
         const tctx = topCanvas.getContext("2d");
         if (tctx) {
           tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          const topGrad = tctx.createLinearGradient(0, 0, 0, topH);
-          topGrad.addColorStop(0, "#09213c");
-          topGrad.addColorStop(1, "#10355d");
-          tctx.fillStyle = topGrad;
-          tctx.fillRect(0, 0, topW, topH);
-          const firstCol = Math.max(0, Math.floor(minVisX / RULER_CELL_SIZE));
+          tctx.clearRect(0, 0, topW, topH);
+          const firstCol = Math.max(0, Math.floor(rulerMinX / RULER_CELL_SIZE));
           const lastCol = Math.min(
             Math.floor(SEA.width / RULER_CELL_SIZE) - 1,
-            Math.ceil(maxVisX / RULER_CELL_SIZE),
+            Math.ceil(rulerMaxX / RULER_CELL_SIZE),
           );
-          const pxPerCol = (RULER_CELL_SIZE / visW) * topW;
+          const pxPerCol = (RULER_CELL_SIZE / rulerSpanX) * topW;
           const step = pxPerCol < 28 ? 2 : 1;
           tctx.font = "700 11px 'Public Sans', system-ui, sans-serif";
           tctx.textAlign = "center";
           tctx.textBaseline = "middle";
           for (let c = firstCol; c <= lastCol; c++) {
-            const x0 = ((c * RULER_CELL_SIZE - minVisX) / visW) * topW;
-            const x1 = (((c + 1) * RULER_CELL_SIZE - minVisX) / visW) * topW;
+            const x0 = ((c * RULER_CELL_SIZE - rulerMinX) / rulerSpanX) * topW;
+            const x1 = (((c + 1) * RULER_CELL_SIZE - rulerMinX) / rulerSpanX) * topW;
             if (c === ownCol) {
-              tctx.fillStyle = "rgba(216, 180, 111, 0.28)";
+              tctx.fillStyle = "rgba(216, 180, 111, 0.30)";
               tctx.fillRect(x0, 0, x1 - x0, topH);
             }
-            tctx.strokeStyle = "rgba(155, 200, 235, 0.26)";
+            tctx.strokeStyle = "rgba(155, 200, 235, 0.28)";
             tctx.lineWidth = 1;
             tctx.beginPath();
             tctx.moveTo(Math.round(x0) + 0.5, 0);
@@ -3210,8 +3217,6 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
               tctx.fillText(formatColLabel(c), (x0 + x1) / 2, topH / 2 + 0.5);
             }
           }
-          tctx.fillStyle = "rgba(130, 175, 210, 0.42)";
-          tctx.fillRect(0, topH - 1, topW, 1);
         }
 
         if (leftCanvas.width !== Math.round(leftW * dpr) || leftCanvas.height !== Math.round(leftH * dpr)) {
@@ -3221,29 +3226,25 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
         const lctx = leftCanvas.getContext("2d");
         if (lctx) {
           lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          const leftGrad = lctx.createLinearGradient(0, 0, leftW, 0);
-          leftGrad.addColorStop(0, "#09213c");
-          leftGrad.addColorStop(1, "#10355d");
-          lctx.fillStyle = leftGrad;
-          lctx.fillRect(0, 0, leftW, leftH);
-          const firstRow = Math.max(0, Math.floor(minVisZ / RULER_CELL_SIZE));
+          lctx.clearRect(0, 0, leftW, leftH);
+          const firstRow = Math.max(0, Math.floor(rulerMinZ / RULER_CELL_SIZE));
           const lastRow = Math.min(
             Math.floor(SEA.height / RULER_CELL_SIZE) - 1,
-            Math.ceil(maxVisZ / RULER_CELL_SIZE),
+            Math.ceil(rulerMaxZ / RULER_CELL_SIZE),
           );
-          const pxPerRow = (RULER_CELL_SIZE / visH) * leftH;
+          const pxPerRow = (RULER_CELL_SIZE / rulerSpanZ) * leftH;
           const step = pxPerRow < 22 ? 2 : 1;
           lctx.font = "700 10px 'Public Sans', system-ui, sans-serif";
           lctx.textAlign = "center";
           lctx.textBaseline = "middle";
           for (let r = firstRow; r <= lastRow; r++) {
-            const y0 = ((r * RULER_CELL_SIZE - minVisZ) / visH) * leftH;
-            const y1 = (((r + 1) * RULER_CELL_SIZE - minVisZ) / visH) * leftH;
+            const y0 = ((r * RULER_CELL_SIZE - rulerMinZ) / rulerSpanZ) * leftH;
+            const y1 = (((r + 1) * RULER_CELL_SIZE - rulerMinZ) / rulerSpanZ) * leftH;
             if (r === ownRow) {
-              lctx.fillStyle = "rgba(216, 180, 111, 0.28)";
+              lctx.fillStyle = "rgba(216, 180, 111, 0.30)";
               lctx.fillRect(0, y0, leftW, y1 - y0);
             }
-            lctx.strokeStyle = "rgba(155, 200, 235, 0.26)";
+            lctx.strokeStyle = "rgba(155, 200, 235, 0.28)";
             lctx.lineWidth = 1;
             lctx.beginPath();
             lctx.moveTo(0, Math.round(y0) + 0.5);
@@ -3254,8 +3255,6 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
               lctx.fillText(formatRowLabel(r), leftW / 2, (y0 + y1) / 2 + 0.5);
             }
           }
-          lctx.fillStyle = "rgba(130, 175, 210, 0.42)";
-          lctx.fillRect(leftW - 1, 0, 1, leftH);
         }
       }
 
@@ -3400,51 +3399,42 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
         });
       }}
     >
-      <button
-        type="button"
-        className="chart-ruler-corner"
-        title="Center camera on ship (Space)"
-        aria-label="Center camera on ship"
-        onPointerDown={event => {
-          event.stopPropagation();
-          recenterCamera();
-        }}
-      >
-        ✦
-      </button>
-      <div
-        className="chart-ruler-top"
-        title="Pan north (click or hold)"
-        aria-label="Pan north"
-        onPointerDown={event => {
-          event.stopPropagation();
-          startPan(0, -1);
-        }}
-        onPointerUp={stopPan}
-        onPointerLeave={stopPan}
-        onPointerCancel={stopPan}
-      >
-        <canvas ref={topRulerRef} className="ruler-canvas" />
-      </div>
-      <div
-        className="chart-ruler-left"
-        title="Pan west (click or hold)"
-        aria-label="Pan west"
-        onPointerDown={event => {
-          event.stopPropagation();
-          startPan(-1, 0);
-        }}
-        onPointerUp={stopPan}
-        onPointerLeave={stopPan}
-        onPointerCancel={stopPan}
-      >
-        <canvas ref={leftRulerRef} className="ruler-canvas" />
-      </div>
       <div className="sea-stage-viewport">
         <div className="ocean-canvas-stage" ref={host} />
         <button
           type="button"
+          className="chart-pan-edge chart-ruler-top"
+          title="Pan north (click or hold)"
+          aria-label="Pan north"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(0, -1);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        >
+          <canvas ref={topRulerRef} className="ruler-canvas" />
+        </button>
+        <button
+          type="button"
+          className="chart-pan-edge chart-ruler-left"
+          title="Pan west (click or hold)"
+          aria-label="Pan west"
+          onPointerDown={event => {
+            event.stopPropagation();
+            startPan(-1, 0);
+          }}
+          onPointerUp={stopPan}
+          onPointerLeave={stopPan}
+          onPointerCancel={stopPan}
+        >
+          <canvas ref={leftRulerRef} className="ruler-canvas" />
+        </button>
+        <button
+          type="button"
           className="chart-pan-edge chart-pan-edge--east"
+          title="Pan east (click or hold)"
           aria-label="Pan east"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3453,10 +3443,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          <span className="chart-pan-glyph" aria-hidden="true">›</span>
+        </button>
         <button
           type="button"
           className="chart-pan-edge chart-pan-edge--south"
+          title="Pan south (click or hold)"
           aria-label="Pan south"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3465,10 +3458,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          <span className="chart-pan-glyph" aria-hidden="true">⌄</span>
+        </button>
         <button
           type="button"
           className="chart-pan-corner chart-pan-corner--nw"
+          title="Pan northwest (click or hold)"
           aria-label="Pan northwest"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3477,10 +3473,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          ↖
+        </button>
         <button
           type="button"
           className="chart-pan-corner chart-pan-corner--ne"
+          title="Pan northeast (click or hold)"
           aria-label="Pan northeast"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3489,10 +3488,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          ↗
+        </button>
         <button
           type="button"
           className="chart-pan-corner chart-pan-corner--sw"
+          title="Pan southwest (click or hold)"
           aria-label="Pan southwest"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3501,10 +3503,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          ↙
+        </button>
         <button
           type="button"
           className="chart-pan-corner chart-pan-corner--se"
+          title="Pan southeast (click or hold)"
           aria-label="Pan southeast"
           onPointerDown={event => {
             event.stopPropagation();
@@ -3513,7 +3518,9 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fowMuted, fowMask * 0.78);
           onPointerUp={stopPan}
           onPointerLeave={stopPan}
           onPointerCancel={stopPan}
-        />
+        >
+          ↘
+        </button>
         {!minimalFrame && leftDrawerOverlay && (
           <div
             className="chart-left-drawer-slot"

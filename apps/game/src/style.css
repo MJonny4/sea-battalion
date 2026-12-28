@@ -229,65 +229,11 @@ main {
 
 #ocean-chart {
   position: relative;
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  grid-template-rows: 24px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   overflow: hidden;
   touch-action: manipulation;
-  background: #0d2b32;
-}
-
-.chart-ruler-corner {
-  grid-column: 1;
-  grid-row: 1;
-  display: grid;
-  place-items: center;
   background: #09213c;
-  color: rgba(230, 242, 255, 0.78);
-  font-size: 11px;
-  border: 0;
-  padding: 0;
-  border-right: 1px solid rgba(130, 175, 210, 0.42);
-  border-bottom: 1px solid rgba(130, 175, 210, 0.42);
-  user-select: none;
-  cursor: pointer;
-}
-
-.chart-ruler-corner:hover {
-  background: #174978;
-  color: #ffe599;
-}
-
-.chart-ruler-top {
-  grid-column: 2;
-  grid-row: 1;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  overflow: hidden;
-  background: #09213c;
-  cursor: n-resize;
-}
-
-.chart-ruler-top:hover {
-  filter: brightness(1.22);
-}
-
-.chart-ruler-left {
-  grid-column: 1;
-  grid-row: 2;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: #09213c;
-  cursor: w-resize;
-}
-
-.chart-ruler-left:hover {
-  filter: brightness(1.22);
 }
 
 .ruler-canvas {
@@ -295,13 +241,11 @@ main {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  cursor: default;
 }
 
 .sea-stage-viewport {
-  grid-column: 2;
-  grid-row: 2;
-  position: relative;
+  position: absolute;
+  inset: 0;
   min-width: 0;
   min-height: 0;
   width: 100%;
@@ -1592,12 +1536,10 @@ footer {
     overflow-y: auto;
   }
   #ocean-chart {
-    height: auto;
-    grid-template-columns: 24px minmax(0, 1fr);
-    grid-template-rows: 22px 420px;
+    height: 440px;
   }
   .sea-stage-viewport {
-    grid-column: 1 / -1;
+    position: relative;
     grid-row: 2;
     display: flex;
     flex-direction: column;
@@ -3185,29 +3127,82 @@ footer {
   right: -12px;
 }
 
-/* Transparent hover-brightening camera pan strips & corner zones */
+/* Symmetrical 26px transparent perimeter pan bars & 26x26 diagonal corners */
 .chart-pan-edge,
 .chart-pan-corner {
   position: absolute;
-  z-index: 8;
-  border: 0;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
-  background: rgba(9, 33, 60, 0.24);
-  cursor: pointer;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  user-select: none;
+  color: rgba(230, 242, 255, 0.72);
+  font-family: "Public Sans", system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  box-sizing: border-box;
 }
 
-.chart-pan-edge:hover,
-.chart-pan-corner:hover {
-  background: rgba(22, 68, 112, 0.58);
+.chart-pan-edge:focus,
+.chart-pan-corner:focus {
+  outline: none;
+}
+
+.chart-pan-edge:focus-visible,
+.chart-pan-corner:focus-visible {
+  box-shadow: inset 0 0 0 1px #e8c67a;
+}
+
+.chart-pan-edge {
+  z-index: 8;
+  background: rgba(9, 33, 60, 0.38);
+  overflow: hidden;
+}
+
+button.chart-pan-edge:hover:enabled {
+  background: rgba(20, 62, 104, 0.78);
+  color: #ffe599;
+}
+
+.chart-ruler-top {
+  top: 0;
+  left: 26px;
+  right: 26px;
+  height: 26px;
+  background: rgba(9, 33, 60, 0.74);
+  border-bottom: 1px solid rgba(140, 185, 220, 0.36);
+  cursor: n-resize;
+}
+
+button.chart-ruler-top:hover:enabled {
+  background: rgba(20, 62, 104, 0.88);
+}
+
+.chart-ruler-left {
+  top: 26px;
+  bottom: 26px;
+  left: 0;
+  width: 26px;
+  background: rgba(9, 33, 60, 0.74);
+  border-right: 1px solid rgba(140, 185, 220, 0.36);
+  cursor: w-resize;
+}
+
+button.chart-ruler-left:hover:enabled {
+  background: rgba(20, 62, 104, 0.88);
 }
 
 .chart-pan-edge--east {
   top: 26px;
-  right: 0;
   bottom: 26px;
-  width: 24px;
-  border-left: 1px solid rgba(155, 200, 235, 0.24);
+  right: 0;
+  width: 26px;
+  border-left: 1px solid rgba(140, 185, 220, 0.36);
   cursor: e-resize;
 }
 
@@ -3215,39 +3210,60 @@ footer {
   left: 26px;
   right: 26px;
   bottom: 0;
-  height: 22px;
-  border-top: 1px solid rgba(155, 200, 235, 0.24);
+  height: 26px;
+  border-top: 1px solid rgba(140, 185, 220, 0.36);
   cursor: s-resize;
 }
 
+.chart-pan-glyph {
+  display: inline-block;
+  pointer-events: none;
+  font-size: 15px;
+  line-height: 1;
+}
+
 .chart-pan-corner {
+  z-index: 9;
   width: 26px;
   height: 26px;
-  z-index: 9;
-  border: 1px solid rgba(155, 200, 235, 0.24);
+  background: rgba(9, 33, 60, 0.56);
+  font-size: 12px;
+}
+
+button.chart-pan-corner:hover:enabled {
+  background: rgba(20, 62, 104, 0.86);
+  color: #ffe599;
 }
 
 .chart-pan-corner--nw {
   top: 0;
   left: 0;
+  border-right: 1px solid rgba(140, 185, 220, 0.36);
+  border-bottom: 1px solid rgba(140, 185, 220, 0.36);
   cursor: nw-resize;
 }
 
 .chart-pan-corner--ne {
   top: 0;
   right: 0;
+  border-left: 1px solid rgba(140, 185, 220, 0.36);
+  border-bottom: 1px solid rgba(140, 185, 220, 0.36);
   cursor: ne-resize;
 }
 
 .chart-pan-corner--sw {
   bottom: 0;
   left: 0;
+  border-right: 1px solid rgba(140, 185, 220, 0.36);
+  border-top: 1px solid rgba(140, 185, 220, 0.36);
   cursor: sw-resize;
 }
 
 .chart-pan-corner--se {
   bottom: 0;
   right: 0;
+  border-left: 1px solid rgba(140, 185, 220, 0.36);
+  border-top: 1px solid rgba(140, 185, 220, 0.36);
   cursor: se-resize;
 }
 
@@ -3259,12 +3275,10 @@ footer {
   }
   .sea-ornate-frame #ocean-chart {
     height: 100%;
-    grid-template-columns: 24px minmax(0, 1fr);
-    grid-template-rows: 22px minmax(0, 1fr);
   }
   .sea-ornate-frame .sea-stage-viewport {
-    grid-column: 2;
-    grid-row: 2;
+    position: absolute;
+    inset: 0;
     display: block;
     overflow: hidden;
   }

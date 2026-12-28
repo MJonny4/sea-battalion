@@ -1,6 +1,6 @@
 export const SEA = {
-  width: 1600,
-  height: 1000,
+  width: 3840,
+  height: 3120,
   radius: 16,
   speed: 150,
   tickMs: 50,
@@ -19,14 +19,26 @@ export interface MovingShip extends Point {
   destinationY: number;
 }
 
+export type IslandAssetId =
+  | "town_haven"
+  | "town_lantern"
+  | "town_frosthelm"
+  | "island_cay"
+  | "island_crag"
+  | "island_cove"
+  | "island_cliff"
+  | "island_twinpeak";
+
 export interface IslandObstacle {
   id: string;
   name: string;
-  assetId: "town_haven" | "town_frosthelm";
+  assetId: IslandAssetId;
   x: number;
   y: number;
   collisionRadius: number;
   safeZoneRadius: number;
+  scale?: number;
+  rotation?: number;
 }
 
 export const MAP_1_1 = {
@@ -40,10 +52,10 @@ export const MAP_1_1 = {
       id: "port_alder",
       name: "Port Alder",
       assetId: "town_haven",
-      x: 320,
-      y: 280,
-      collisionRadius: 86,
-      safeZoneRadius: 260,
+      x: 520,
+      y: 520,
+      collisionRadius: 105,
+      safeZoneRadius: 270,
     },
   ] as readonly IslandObstacle[],
 } as const;
@@ -118,6 +130,7 @@ export function safeHarborAt(
   islands: readonly IslandObstacle[] = MAP_1_1.islands,
 ): IslandObstacle | null {
   for (const island of islands) {
+    if (island.safeZoneRadius <= 0) continue;
     if (Math.hypot(point.x - island.x, point.y - island.y) <= island.safeZoneRadius) {
       return island;
     }

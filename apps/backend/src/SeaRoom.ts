@@ -966,6 +966,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     let x = resolved.x;
     let y = resolved.y;
     for (const island of this.mapDef.islands) {
+      if (island.safeZoneRadius <= 0) continue;
       const dx = x - island.x;
       const dy = y - island.y;
       const dist = Math.hypot(dx, dy);
@@ -985,7 +986,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   }
 
   private safeHarborName(): string {
-    return this.mapDef.islands[0]?.name ?? "Safe Harbor";
+    return this.mapDef.islands.find(i => i.safeZoneRadius > 0)?.name ?? "Safe Harbor";
   }
 
   private lockboxGold(): number {
@@ -1002,10 +1003,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   private defaultSpawnPoint(index: number): Point {
     if (this.mapDef.id === "1-1") {
-      return { x: 200 + (index % SEA.maxPlayers) * 90, y: 500 };
+      return { x: 380 + (index % SEA.maxPlayers) * 55, y: 740 };
     }
-    if (this.mapDef.islands.length > 0) {
-      return safeHarborRespawnPoint(this.mapDef.islands[0], index);
+    const safePort = this.mapDef.islands.find(i => i.safeZoneRadius > 0);
+    if (safePort) {
+      return safeHarborRespawnPoint(safePort, index);
     }
     return { x: 180, y: 420 + (index % 4) * 55 };
   }

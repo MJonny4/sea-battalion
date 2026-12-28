@@ -71,51 +71,53 @@ export function Minimap({
           aria-label={`Sea chart minimap for ${mapDef.name}. Click to set a course.`}
           onClick={handleClick}
         >
-        <rect x={0} y={0} width={SEA.width} height={SEA.height} fill="#123a41" />
-        {[400, 800, 1200].map(x => (
+        <rect x={0} y={0} width={SEA.width} height={SEA.height} fill="#0a2947" />
+        {[960, 1920, 2880].map(x => (
           <line
             key={`vx-${x}`}
             x1={x}
             y1={0}
             x2={x}
             y2={SEA.height}
-            stroke="#6ea09e"
-            strokeOpacity={0.28}
-            strokeWidth={6}
+            stroke="#7eb1d4"
+            strokeOpacity={0.2}
+            strokeWidth={10}
           />
         ))}
-        {[250, 500, 750].map(y => (
+        {[780, 1560, 2340].map(y => (
           <line
             key={`hz-${y}`}
             x1={0}
             y1={y}
             x2={SEA.width}
             y2={y}
-            stroke="#6ea09e"
-            strokeOpacity={0.28}
-            strokeWidth={6}
+            stroke="#7eb1d4"
+            strokeOpacity={0.2}
+            strokeWidth={10}
           />
         ))}
         {mapDef.islands.map(island => (
           <g key={island.id}>
-            <circle
-              cx={island.x}
-              cy={island.y}
-              r={island.safeZoneRadius}
-              fill="#d8b46f"
-              fillOpacity={0.08}
-              stroke="#d8b46f"
-              strokeOpacity={0.62}
-              strokeWidth={10}
-              strokeDasharray="28 20"
-            />
+            {island.safeZoneRadius > 0 && (
+              <circle
+                cx={island.x}
+                cy={island.y}
+                r={island.safeZoneRadius}
+                fill="#d8b46f"
+                fillOpacity={0.12}
+                stroke="#d8b46f"
+                strokeOpacity={0.68}
+                strokeWidth={14}
+                strokeDasharray="40 28"
+              />
+            )}
             <circle
               cx={island.x}
               cy={island.y}
               r={island.collisionRadius}
-              fill="#6f7d55"
-              stroke="#cbb48a"
-              strokeWidth={12}
+              fill={island.safeZoneRadius > 0 ? "#8cb46b" : "#dfd08a"}
+              stroke={island.safeZoneRadius > 0 ? "#f4e0a0" : "#b8a05f"}
+              strokeWidth={16}
             />
           </g>
         ))}

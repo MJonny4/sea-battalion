@@ -1,4 +1,4 @@
-import type { IslandObstacle, Point } from "./index.js";
+import type { IslandAssetId, IslandObstacle, Point } from "./index.js";
 import type { MonsterArchetypeId, NpcArchetypeId } from "./combat.js";
 
 export type MapId = "1-1" | "1-2" | "2-1" | "2-2" | "3-1";
@@ -69,16 +69,116 @@ export interface SeaMapDefinition {
   lockboxes?: readonly Point[];
 }
 
-export const MAP_1_1_ISLANDS: readonly IslandObstacle[] = [
+const WILD_ISLAND_SPECS: readonly { assetId: IslandAssetId; baseRadius: number }[] = [
+  { assetId: "island_cay", baseRadius: 56 },
+  { assetId: "island_crag", baseRadius: 54 },
+  { assetId: "island_cove", baseRadius: 96 },
+  { assetId: "island_cliff", baseRadius: 92 },
+  { assetId: "island_twinpeak", baseRadius: 140 },
+];
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0xffffffff;
+  };
+}
+
+function generateWildIslands(
+  mapId: MapId,
+  seed: number,
+  targetCount: number,
+  safeIslands: readonly IslandObstacle[],
+  keepClear: readonly Point[],
+): IslandObstacle[] {
+  const rng = createSeededRng(seed);
+  const placed: IslandObstacle[] = [];
+  const all = () => [...safeIslands, ...placed];
+  const minMargin = 200;
+  const maxAttempts = targetCount * 45;
+
+  for (let attempt = 0; attempt < maxAttempts && placed.length < targetCount; attempt++) {
+    const spec = WILD_ISLAND_SPECS[Math.floor(rng() * WILD_ISLAND_SPECS.length)];
+    const scale = 0.8 + rng() * 0.42;
+    const collisionRadius = Math.round(spec.baseRadius * scale);
+    const x = Math.round(minMargin + rng() * (3840 - minMargin * 2));
+    const y = Math.round(minMargin + rng() * (3120 - minMargin * 2));
+
+    let blocked = false;
+    for (const other of all()) {
+      const gap = other.safeZoneRadius > 0 ? other.safeZoneRadius + 90 : other.collisionRadius + 130;
+      if (Math.hypot(x - other.x, y - other.y) < collisionRadius + gap) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    for (const pt of keepClear) {
+      if (Math.hypot(x - pt.x, y - pt.y) < collisionRadius + 145) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    placed.push({
+      id: `wild_${mapId}_${placed.length + 1}`,
+      name: "",
+      assetId: spec.assetId,
+      x,
+      y,
+      collisionRadius,
+      safeZoneRadius: 0,
+      scale: Number(scale.toFixed(2)),
+      rotation: Number((rng() * Math.PI * 2).toFixed(2)),
+    });
+  }
+  return placed;
+}
+
+const MAP_1_1_SAFE_PORTS: readonly IslandObstacle[] = [
   {
     id: "port_alder",
     name: "Port Alder",
     assetId: "town_haven",
-    x: 320,
-    y: 280,
-    collisionRadius: 86,
+    x: 520,
+    y: 520,
+    collisionRadius: 105,
+    safeZoneRadius: 270,
+  },
+  {
+    id: "lantern_haven",
+    name: "Lantern Cay",
+    assetId: "town_lantern",
+    x: 3180,
+    y: 1220,
+    collisionRadius: 100,
     safeZoneRadius: 260,
   },
+  {
+    id: "frosthelm_port",
+    name: "Frosthelm Quay",
+    assetId: "town_frosthelm",
+    x: 1280,
+    y: 2640,
+    collisionRadius: 100,
+    safeZoneRadius: 260,
+  },
+];
+
+export const MAP_1_1_ISLANDS: readonly IslandObstacle[] = [
+  ...MAP_1_1_SAFE_PORTS,
+  ...generateWildIslands("1-1", 11011, 20, MAP_1_1_SAFE_PORTS, [
+    { x: 380, y: 740 },
+    { x: 760, y: 260 },
+    { x: 860, y: 520 },
+    { x: 940, y: 760 },
+    { x: 1260, y: 300 },
+    { x: 1320, y: 760 },
+    { x: 3720, y: 1560 },
+  ]),
 ];
 
 export const MAPS: Record<MapId, SeaMapDefinition> = {
@@ -88,19 +188,19 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "Haven Reach",
     region: "Gold Coast",
     pvpMode: "none",
-    waterTintHex: 0x1c9699,
+    waterTintHex: 0x165a8a,
     glitterGoldRange: [15, 25],
     islands: MAP_1_1_ISLANDS,
     portals: [
       {
         id: "gate_1_1_east",
         label: "East Gate → 1/2 Driftwood Shoals",
-        x: 1530,
-        y: 500,
+        x: 3720,
+        y: 1560,
         radius: 64,
         targetMapId: "1-2",
-        arrivalX: 180,
-        arrivalY: 500,
+        arrivalX: 200,
+        arrivalY: 1560,
       },
     ],
     npcs: [

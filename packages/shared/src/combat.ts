@@ -410,6 +410,7 @@ export type BoardBlockReason =
 
 export function isPointInSafeHarbor(point: Point, islands: readonly IslandObstacle[]): boolean {
   for (const island of islands) {
+    if (island.safeZoneRadius <= 0) continue;
     if (Math.hypot(point.x - island.x, point.y - island.y) <= island.safeZoneRadius) {
       return true;
     }

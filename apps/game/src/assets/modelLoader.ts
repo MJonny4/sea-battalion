@@ -7,7 +7,13 @@ export type ModelAssetId =
   | "ship_frigate"
   | "ship_dreadnought"
   | "town_haven"
+  | "town_lantern"
   | "town_frosthelm"
+  | "island_cay"
+  | "island_crag"
+  | "island_cove"
+  | "island_cliff"
+  | "island_twinpeak"
   | "npc_raider"
   | "boss_adelheid"
   | "monster_serpent"
@@ -20,7 +26,13 @@ const MODEL_PATHS: Record<ModelAssetId, string> = {
   ship_frigate: "/models/ship_frigate.glb",
   ship_dreadnought: "/models/ship_dreadnought.glb",
   town_haven: "/models/town_haven.glb",
+  town_lantern: "/models/town_lantern.glb",
   town_frosthelm: "/models/town_frosthelm.glb",
+  island_cay: "/models/island_cay.glb",
+  island_crag: "/models/island_crag.glb",
+  island_cove: "/models/island_cove.glb",
+  island_cliff: "/models/island_cliff.glb",
+  island_twinpeak: "/models/island_twinpeak.glb",
   npc_raider: "/models/npc_raider.glb",
   boss_adelheid: "/models/boss_adelheid.glb",
   monster_serpent: "/models/monster_serpent.glb",

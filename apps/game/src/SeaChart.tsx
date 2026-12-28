@@ -20,9 +20,9 @@ import { ModelRegistry, type ModelAssetId } from "./assets/modelLoader";
 import { seaAudio } from "./audio";
 import type { GameRoom } from "./App";
 
-const MIN_ZOOM = 1.0;
-const MAX_ZOOM = 3.2;
-const ZOOM_STEP = 0.4;
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 2.6;
+const ZOOM_STEP = 0.25;
 const WAKE_POOL_SIZE = 160;
 const WAKE_LIFETIME = 1.4;
 const GLITTER_POOL_SIZE = 48;
@@ -219,12 +219,12 @@ function createWaterTextures(): {
 } {
   const size = 256;
 
-  // Bright neutral-light sunlit ocean base so sector waterTintHex tints vividly
+  // Classic rich marine-blue base wave texture (deep troughs + subtle bright sunlit ripples)
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = size;
   colorCanvas.height = size;
   const cctx = colorCanvas.getContext("2d")!;
-  cctx.fillStyle = "#cde0e2";
+  cctx.fillStyle = "#b8cee0";
   cctx.fillRect(0, 0, size, size);
 
   for (let y = 0; y < size; y++) {
@@ -232,28 +232,30 @@ function createWaterTextures(): {
     for (let x = 0; x < size; x += 2) {
       const nx = (x / size) * Math.PI * 2;
       const swell =
-        Math.sin(ny * 2 + Math.sin(nx) * 0.85) * 0.38 +
-        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.65) * 0.24 +
+        Math.sin(ny * 2 + Math.sin(nx) * 0.9) * 0.36 +
+        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.7) * 0.24 +
         Math.sin(ny * 3 - Math.cos(nx * 2) * 0.55) * 0.2 +
-        Math.cos(nx * 4 + ny * 3) * 0.18;
-      const caustic = Math.max(0, Math.sin(nx * 5 - ny * 4 + swell * 1.4)) * 12;
-      const base = Math.max(176, Math.min(248, Math.round(212 + swell * 26 + caustic)));
-      const b = Math.max(182, Math.min(252, base + 4));
-      cctx.fillStyle = `rgb(${base},${base + 2},${b})`;
+        Math.cos(nx * 4 + ny * 3) * 0.14 +
+        Math.sin(nx * 7 - ny * 5) * 0.08;
+      const crest = Math.max(0, Math.sin(nx * 5 - ny * 4 + swell * 1.6)) * 18;
+      const r = Math.max(125, Math.min(230, Math.round(168 + swell * 32 + crest * 0.7)));
+      const g = Math.max(150, Math.min(242, Math.round(192 + swell * 30 + crest * 0.9)));
+      const b = Math.max(185, Math.min(255, Math.round(220 + swell * 26 + crest)));
+      cctx.fillStyle = `rgb(${r},${g},${b})`;
       cctx.fillRect(x, y, 2, 1);
     }
   }
 
-  cctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-  cctx.lineWidth = 1.6;
-  for (let i = 0; i < 20; i++) {
+  cctx.strokeStyle = "rgba(215, 240, 255, 0.22)";
+  cctx.lineWidth = 1.4;
+  for (let i = 0; i < 24; i++) {
     const cx = (i * 53) % size;
     const cy = (i * 89) % size;
-    const w = 18 + (i % 4) * 9;
+    const w = 16 + (i % 4) * 8;
     for (const ox of [-size, 0, size]) {
       cctx.beginPath();
       cctx.moveTo(cx + ox, cy);
-      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3.5, cx + ox + w, cy);
+      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3.0, cx + ox + w, cy);
       cctx.stroke();
     }
   }
@@ -262,7 +264,7 @@ function createWaterTextures(): {
   colorMap.colorSpace = THREE.SRGBColorSpace;
   colorMap.wrapS = THREE.RepeatWrapping;
   colorMap.wrapT = THREE.RepeatWrapping;
-  colorMap.repeat.set(6, 4);
+  colorMap.repeat.set(14, 11);
 
   const bumpCanvas = document.createElement("canvas");
   bumpCanvas.width = size;
@@ -274,10 +276,11 @@ function createWaterTextures(): {
     for (let x = 0; x < size; x++) {
       const nx = (x / size) * Math.PI * 2;
       const h =
-        Math.sin(nx * 3 + ny * 2) * 0.4 +
-        Math.cos(nx * 2 - ny * 4) * 0.35 +
-        Math.sin(nx * 5 + ny * 3) * 0.25;
-      const v = Math.max(0, Math.min(255, Math.round(128 + h * 96)));
+        Math.sin(nx * 3 + ny * 2) * 0.36 +
+        Math.cos(nx * 2 - ny * 4) * 0.34 +
+        Math.sin(nx * 5 + ny * 3) * 0.22 +
+        Math.cos(nx * 8 - ny * 6) * 0.1;
+      const v = Math.max(0, Math.min(255, Math.round(128 + h * 98)));
       const idx = (y * size + x) * 4;
       img.data[idx] = v;
       img.data[idx + 1] = v;
@@ -524,11 +527,13 @@ const HOTKEY_AMMO: readonly AmmoTypeId[] = [
   "copper_harpoon",
   "barbed_harpoon",
 ];
-const RULER_CELL_SIZE = 50;
+const RULER_CELL_SIZE = 60;
 
 function formatRowLabel(index: number): string {
-  const clamped = Math.max(0, Math.min(25, index));
-  return `A${String.fromCharCode(65 + clamped)}`;
+  const clamped = Math.max(0, Math.min(51, index));
+  const first = String.fromCharCode(65 + Math.floor(clamped / 26));
+  const second = String.fromCharCode(65 + (clamped % 26));
+  return `${first}${second}`;
 }
 
 function formatColLabel(index: number): string {
@@ -583,12 +588,15 @@ export function SeaChart({
   coordBadgeRefHolder.current = coordBadgeRef;
   const lastKey = useRef(0);
   const targetZoomRef = useRef(clampedInitialZoom);
+  const minZoomRef = useRef(MIN_ZOOM);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [zoomLabel, setZoomLabel] = useState(`${clampedInitialZoom.toFixed(1)}×`);
 
   function setZoom(next: number) {
-    const clamped = clampZoom(next);
+    const floor = minZoomRef.current;
+    const rounded = Math.round(next * 100) / 100;
+    const clamped = next <= floor ? floor : Math.max(floor, Math.min(MAX_ZOOM, rounded));
     targetZoomRef.current = clamped;
     setZoomLabel(`${clamped.toFixed(1)}×`);
   }
@@ -609,13 +617,37 @@ export function SeaChart({
     }
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0x0d2b32);
+    renderer.setClearColor(0x092440);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     renderer.domElement.setAttribute("aria-hidden", "true");
     target.append(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0d2b32);
+    scene.background = new THREE.Color(0x092440);
+
+    // Procedural sky/sea IBL environment (self-hosted, zero external HDRs, CSP-safe)
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x4b7ba8);
+    const envSunGeo = new THREE.SphereGeometry(20, 12, 12);
+    const envSunMat = new THREE.MeshBasicMaterial({ color: 0xfff0cc });
+    const envSun = new THREE.Mesh(envSunGeo, envSunMat);
+    envSun.position.set(120, 140, 90);
+    const envSeaGeo = new THREE.PlaneGeometry(400, 400);
+    envSeaGeo.rotateX(-Math.PI / 2);
+    const envSeaMat = new THREE.MeshBasicMaterial({ color: 0x0b2e52 });
+    const envSea = new THREE.Mesh(envSeaGeo, envSeaMat);
+    envSea.position.y = -40;
+    envScene.add(envSun, envSea);
+    const envRT = pmremGenerator.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    envSunGeo.dispose();
+    envSunMat.dispose();
+    envSeaGeo.dispose();
+    envSeaMat.dispose();
+    pmremGenerator.dispose();
 
     const centerX = SEA.width / 2;
     const centerZ = SEA.height / 2;
@@ -665,9 +697,10 @@ export function SeaChart({
     const oceanMat = new THREE.MeshStandardMaterial({
       map: colorMap,
       bumpMap,
-      bumpScale: 2.6,
-      roughness: 0.34,
-      metalness: 0.12,
+      bumpScale: 3.2,
+      roughness: 0.28,
+      metalness: 0.16,
+      envMapIntensity: 0.85,
     });
     const ocean = new THREE.Mesh(oceanGeo, oceanMat);
     ocean.position.set(centerX, 0, centerZ);
@@ -675,12 +708,12 @@ export function SeaChart({
     sharedGeometries.push(oceanGeo);
     sharedMaterials.push(oceanMat);
 
-    // Sector grid lines (every 200 units)
+    // Subtle nautical grid lines (every 120 units = 2 ruler cells)
     const gridPoints: number[] = [];
-    for (let x = 200; x < SEA.width; x += 200) {
+    for (let x = 120; x < SEA.width; x += 120) {
       gridPoints.push(x, 0.25, 0, x, 0.25, SEA.height);
     }
-    for (let z = 200; z < SEA.height; z += 200) {
+    for (let z = 120; z < SEA.height; z += 120) {
       gridPoints.push(0, 0.25, z, SEA.width, 0.25, z);
     }
     const gridGeo = new THREE.BufferGeometry();
@@ -1143,7 +1176,14 @@ export function SeaChart({
     let mapTextures: THREE.Texture[] = [];
     const islandGroups = new Map<
       string,
-      { root: THREE.Group; fallback: THREE.Mesh; assetId: ModelAssetId; loaded: boolean }
+      {
+        root: THREE.Group;
+        fallback: THREE.Mesh;
+        assetId: ModelAssetId;
+        scale: number;
+        rotation: number;
+        loaded: boolean;
+      }
     >();
     const portalRings: THREE.Mesh[] = [];
     const surfRings: THREE.Mesh[] = [];
@@ -1223,35 +1263,40 @@ export function SeaChart({
       for (const island of mapDef.islands) {
         const root = new THREE.Group();
         root.position.set(island.x, 0, island.y);
+        const islandScale = island.scale ?? 1;
+        const islandRot = island.rotation ?? 0;
 
-        const safeGeo = new THREE.RingGeometry(
-          island.safeZoneRadius - 4,
-          island.safeZoneRadius,
-          64,
-        );
-        safeGeo.rotateX(-Math.PI / 2);
-        const safeMat = new THREE.MeshBasicMaterial({
-          color: 0xd8b46f,
-          transparent: true,
-          opacity: 0.45,
-          side: THREE.DoubleSide,
-        });
-        const safeRing = new THREE.Mesh(safeGeo, safeMat);
-        safeRing.position.y = 0.35;
-        root.add(safeRing);
-        mapGeometries.push(safeGeo);
-        mapMaterials.push(safeMat);
+        if (island.safeZoneRadius > 0) {
+          const safeGeo = new THREE.RingGeometry(
+            island.safeZoneRadius - 4,
+            island.safeZoneRadius,
+            64,
+          );
+          safeGeo.rotateX(-Math.PI / 2);
+          const safeMat = new THREE.MeshBasicMaterial({
+            color: 0xd8b46f,
+            transparent: true,
+            opacity: 0.42,
+            side: THREE.DoubleSide,
+          });
+          const safeRing = new THREE.Mesh(safeGeo, safeMat);
+          safeRing.position.y = 0.35;
+          root.add(safeRing);
+          mapGeometries.push(safeGeo);
+          mapMaterials.push(safeMat);
+        }
 
+        const isSafePort = island.safeZoneRadius > 0;
         const shoreGeo = new THREE.RingGeometry(
-          island.collisionRadius - 3,
-          island.collisionRadius + 8,
+          Math.max(12, island.collisionRadius - (isSafePort ? 4 : 2)),
+          island.collisionRadius + (isSafePort ? 10 : 6),
           48,
         );
         shoreGeo.rotateX(-Math.PI / 2);
         const shoreMat = new THREE.MeshBasicMaterial({
-          color: 0xdff8f5,
+          color: 0xd2eef8,
           transparent: true,
-          opacity: 0.42,
+          opacity: isSafePort ? 0.34 : 0.2,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
@@ -1264,31 +1309,43 @@ export function SeaChart({
 
         const fallback = new THREE.Mesh(fallbackIslandGeo, fallbackIslandMat);
         fallback.position.y = 10;
-        const islandAssetId: ModelAssetId =
-          island.assetId === "town_frosthelm" ? "town_frosthelm" : "town_haven";
+        fallback.scale.setScalar(islandScale * 0.85);
+        const islandAssetId: ModelAssetId = island.assetId;
         const cachedTown = registry.getCached(islandAssetId);
         let loaded = false;
         if (cachedTown) {
-          root.add(cachedTown.clone(true));
+          const clone = cachedTown.clone(true);
+          clone.scale.setScalar(islandScale);
+          clone.rotation.y = islandRot;
+          root.add(clone);
           loaded = true;
         } else {
           root.add(fallback);
         }
 
-        const labelTex = createLabelTexture(`${island.name} · Safe Harbor`, "harbor");
-        const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
-        const label = new THREE.Sprite(labelMat);
-        const img = labelTex.image as HTMLCanvasElement;
-        const lh = 26;
-        label.scale.set((img.width / img.height) * lh, lh, 1);
-        label.position.set(0, 74, 0);
-        label.renderOrder = 9;
-        root.add(label);
-        mapTextures.push(labelTex);
-        mapMaterials.push(labelMat);
+        if (island.safeZoneRadius > 0 && island.name) {
+          const labelTex = createLabelTexture(`${island.name} · Safe Harbor`, "harbor");
+          const labelMat = new THREE.SpriteMaterial({ map: labelTex, depthTest: false });
+          const label = new THREE.Sprite(labelMat);
+          const img = labelTex.image as HTMLCanvasElement;
+          const lh = 28;
+          label.scale.set((img.width / img.height) * lh, lh, 1);
+          label.position.set(0, 86, 0);
+          label.renderOrder = 9;
+          root.add(label);
+          mapTextures.push(labelTex);
+          mapMaterials.push(labelMat);
+        }
 
         mapGroup.add(root);
-        islandGroups.set(island.id, { root, fallback, assetId: islandAssetId, loaded });
+        islandGroups.set(island.id, {
+          root,
+          fallback,
+          assetId: islandAssetId,
+          scale: islandScale,
+          rotation: islandRot,
+          loaded,
+        });
       }
 
       for (const portal of mapDef.portals) {
@@ -1953,14 +2010,26 @@ export function SeaChart({
       view.labelMaterial.dispose();
     }
 
-    // Load Blender-authored .glb models asynchronously
-    for (const townAsset of ["town_haven", "town_frosthelm"] as const) {
+    // Load Blender-authored .glb models asynchronously (3 Safe Ports + 5 Wild Island variants)
+    for (const townAsset of [
+      "town_haven",
+      "town_lantern",
+      "town_frosthelm",
+      "island_cay",
+      "island_crag",
+      "island_cove",
+      "island_cliff",
+      "island_twinpeak",
+    ] as const) {
       void registry.load(townAsset).then(proto => {
         if (!active || !proto) return;
         for (const entry of islandGroups.values()) {
           if (entry.loaded || entry.assetId !== townAsset) continue;
           entry.root.remove(entry.fallback);
-          entry.root.add(proto.clone(true));
+          const clone = proto.clone(true);
+          clone.scale.setScalar(entry.scale);
+          clone.rotation.y = entry.rotation;
+          entry.root.add(clone);
           entry.loaded = true;
         }
       });
@@ -2011,15 +2080,32 @@ export function SeaChart({
       const width = Math.max(1, target!.clientWidth);
       const height = Math.max(1, target!.clientHeight);
       const aspect = width / height;
+      // Frame a crisp local archipelago window (~1050u wide at 1.0x) while capping strictly inside SEA bounds
       const maxHalfW = SEA.width / 2;
       const maxHalfH = (SEA.height * sinTheta) / 2;
-      baseHalfH = Math.min(maxHalfH, maxHalfW / aspect);
-      baseHalfW = baseHalfH * aspect;
+      const viewHalfH = Math.min(maxHalfH, Math.min(620, maxHalfW / aspect));
+      baseHalfH = viewHalfH;
+      baseHalfW = Math.min(maxHalfW, baseHalfH * aspect);
+      baseHalfH = baseHalfW / aspect;
 
       camera.left = -baseHalfW;
       camera.right = baseHalfW;
       camera.top = baseHalfH;
       camera.bottom = -baseHalfH;
+
+      const coverZoomX = baseHalfW / (SEA.width / 2);
+      const coverZoomZ = (baseHalfH / sinTheta) / (SEA.height / 2);
+      const minEffectiveZoom = Math.max(
+        MIN_ZOOM,
+        Math.ceil(Math.max(coverZoomX, coverZoomZ) * 1000) / 1000,
+      );
+      minZoomRef.current = minEffectiveZoom;
+      if (targetZoomRef.current < minEffectiveZoom) {
+        targetZoomRef.current = minEffectiveZoom;
+        setZoomLabel(`${minEffectiveZoom.toFixed(1)}×`);
+      }
+      if (camera.zoom < minEffectiveZoom) camera.zoom = minEffectiveZoom;
+
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     }
@@ -2027,7 +2113,7 @@ export function SeaChart({
     const observer = new ResizeObserver(layout);
     observer.observe(target);
     layout();
-    camera.zoom = clampedInitialZoom;
+    camera.zoom = Math.max(minZoomRef.current, clampedInitialZoom);
     camera.updateProjectionMatrix();
 
     const raycaster = new THREE.Raycaster();
@@ -2874,7 +2960,7 @@ export function SeaChart({
       if (wakesDirty) wakeMesh.instanceMatrix.needsUpdate = true;
 
       // Smooth zoom + camera follow
-      const targetZoom = targetZoomRef.current;
+      const targetZoom = Math.max(minZoomRef.current, targetZoomRef.current);
       const zoomBlend = Math.min(1, delta * 9);
       let projectionChanged = false;
       if (Math.abs(camera.zoom - targetZoom) > 0.002) {
@@ -3084,6 +3170,8 @@ export function SeaChart({
       for (const geo of sharedGeometries) geo.dispose();
       for (const mat of sharedMaterials) mat.dispose();
       for (const tex of sharedTextures) tex.dispose();
+      envRT.dispose();
+      scene.environment = null;
       renderer.dispose();
       renderer.domElement.remove();
     };

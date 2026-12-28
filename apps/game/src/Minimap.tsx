@@ -10,7 +10,7 @@ export interface MinimapCaptain extends Point {
 
 export interface MinimapContact extends Point {
   id: string;
-  kind: "npc" | "monster" | "glitter" | "lockbox";
+  kind: "npc" | "monster" | "glitter" | "lockbox" | "tower";
   aggressive?: boolean;
 }
 
@@ -164,6 +164,20 @@ export function Minimap({
           />
         )}
         {contacts.map(contact => {
+          if (contact.kind === "tower") {
+            return (
+              <rect
+                key={contact.id}
+                x={contact.x - 18}
+                y={contact.y - 18}
+                width={36}
+                height={36}
+                fill="#59c3ff"
+                stroke="#201a14"
+                strokeWidth={7}
+              />
+            );
+          }
           if (contact.kind === "lockbox") {
             return (
               <rect

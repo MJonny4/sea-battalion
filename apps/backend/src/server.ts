@@ -11,6 +11,7 @@ export interface GameServerOptions {
   rateLimit?: HarborRouterOptions["rateLimit"];
   eventBossDelayMs?: number;
   auctionRoundMs?: number;
+  admiralKillsRequired?: number;
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
@@ -40,18 +41,32 @@ export function createGameServer(options: GameServerOptions = {}) {
     },
   });
 
-  server.define("sea", SeaRoom, { store, mapId: "1-1" });
-  server.define("sea_1-2", SeaRoom, { store, mapId: "1-2" });
+  server.define("sea", SeaRoom, {
+    store,
+    mapId: "1-1",
+    admiralKillsRequired: options.admiralKillsRequired,
+  });
+  server.define("sea_1-2", SeaRoom, {
+    store,
+    mapId: "1-2",
+    admiralKillsRequired: options.admiralKillsRequired,
+  });
   server.define("sea_2-1", SeaRoom, {
     store,
     mapId: "2-1",
     eventBossDelayMs: options.eventBossDelayMs,
+    admiralKillsRequired: options.admiralKillsRequired,
   });
-  server.define("sea_2-2", SeaRoom, { store, mapId: "2-2" });
+  server.define("sea_2-2", SeaRoom, {
+    store,
+    mapId: "2-2",
+    admiralKillsRequired: options.admiralKillsRequired,
+  });
   server.define("sea_3-1", SeaRoom, {
     store,
     mapId: "3-1",
     eventBossDelayMs: options.eventBossDelayMs,
+    admiralKillsRequired: options.admiralKillsRequired,
   });
 
   const originalShutdown = server.gracefullyShutdown.bind(server);

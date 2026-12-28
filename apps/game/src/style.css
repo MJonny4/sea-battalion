@@ -2414,3 +2414,122 @@ footer {
   color: #ffc5be;
   border: 1px solid #e84e3d;
 }
+
+/* Phase 4: Shield (VP), Tactical Action Bar, Castles, Gems & Island Towers */
+.dock-vp-wrap {
+  margin-bottom: 4px;
+}
+
+.vp-track {
+  height: 5px;
+  background: rgba(14, 28, 38, 0.85);
+}
+
+.hp-vp {
+  background: #3dd2ff;
+}
+
+.tactical-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-top: 1px solid rgba(216, 180, 111, 0.25);
+  padding-top: 5px;
+}
+
+.action-slot {
+  min-height: 36px;
+  flex: 1 1 70px;
+  padding: 3px 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid rgba(161, 125, 68, 0.58);
+  background: rgba(20, 26, 32, 0.9);
+  color: #e4efec;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.action-slot:hover:enabled {
+  background: rgba(48, 72, 82, 0.95);
+}
+
+.action-slot:disabled {
+  background: rgba(14, 20, 24, 0.72);
+  color: #708286;
+  border-color: rgba(88, 96, 98, 0.35);
+}
+
+.action-slot--active {
+  background: #2f7d6e;
+  color: #f3fff9;
+  border-color: #9bf0cf;
+}
+
+.castle-sections {
+  display: grid;
+  gap: 12px;
+}
+
+.castle-sections h4 {
+  margin: 0;
+  font-family: Cinzel, Georgia, serif;
+  font-size: 13px;
+  color: #2f2014;
+}
+
+.territory-item {
+  display: grid;
+  gap: 6px;
+}
+
+.tower-slots-panel {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid #a17d44;
+  background: #eadfc8;
+}
+
+.tower-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.tower-slot-row img {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid #745222;
+}
+
+.tower-slot-label {
+  flex: 1 1 160px;
+  color: #2d1e12;
+  font-weight: 600;
+}
+
+.tower-build-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.btn-tower-sm {
+  min-height: 32px;
+  padding: 3px 8px;
+  font-size: 10px;
+  text-transform: capitalize;
+}
+
+@media (max-width: 600px) {
+  .action-slot {
+    flex: 1 1 calc(33% - 4px);
+  }
+}

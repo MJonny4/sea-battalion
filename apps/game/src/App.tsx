@@ -1,6 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Client, type Room } from "@colyseus/sdk";
 import {
+  ACTION_ITEM_CATALOG,
+  ACTION_ITEM_IDS,
   AMMO_CATALOG,
   COMBAT,
   MAPS,
@@ -14,6 +16,7 @@ import {
   rankTitle,
   roomNameForMap,
   safeHarborAt,
+  type ActionItemId,
   type AmmoTypeId,
   type CaptainProfile,
   type ChatChannel,
@@ -28,7 +31,7 @@ import {
   type SectorAnnouncement,
 } from "@seebataillon/shared";
 import { seaAudio } from "./audio";
-import { AMMO_ICONS } from "./harborAssets";
+import { ACTION_ITEM_ICONS, AMMO_ICONS } from "./harborAssets";
 import { Minimap, type MinimapContact } from "./Minimap";
 import { SeaChart } from "./SeaChart";
 
@@ -112,9 +115,29 @@ const SHORT_AMMO_LABELS: Record<AmmoTypeId, string> = {
   grapeshot: "Grape",
   incendiary_shot: "Fire",
   ap_shot: "AP",
+  hollow_shot: "Hollow",
+  frostflame_shot: "Frost",
+  shrapnel_shot: "Shrap",
+  wardbreaker_shot: "Ward",
+  repair_shot: "Heal",
+  copper_harpoon: "Copper",
+  lead_harpoon: "Lead",
   bronze_harpoon: "Bronze",
   barbed_harpoon: "Barbed",
+  iron_harpoon: "Iron",
+  steel_harpoon: "Steel",
 };
+
+const EXTRA_QUICKBAR_AMMO: readonly AmmoTypeId[] = [
+  "hollow_shot",
+  "frostflame_shot",
+  "shrapnel_shot",
+  "wardbreaker_shot",
+  "repair_shot",
+  "lead_harpoon",
+  "iron_harpoon",
+  "steel_harpoon",
+];
 
 export type GameRoom = Room<unknown, SeaState>;
 
@@ -127,6 +150,8 @@ interface Captain extends Point {
   destinationY: number;
   hp: number;
   maxHp: number;
+  vp: number;
+  maxVp: number;
   gold: number;
   doubloons: number;
   xp: number;
@@ -141,9 +166,32 @@ interface Captain extends Point {
   grapeshotCount: number;
   incendiaryShotCount: number;
   apShotCount: number;
+  hollowShotCount: number;
+  frostflameShotCount: number;
+  shrapnelShotCount: number;
+  wardbreakerShotCount: number;
+  repairShotCount: number;
+  leadHarpoonCount: number;
   barbedHarpoonCount: number;
+  ironHarpoonCount: number;
+  steelHarpoonCount: number;
+  gunpowderCount: number;
+  armorPlatesCount: number;
+  swiftwindCount: number;
+  patchCount: number;
+  rocketCount: number;
+  mineCount: number;
+  activeBuffs: string;
   salvageKeys: number;
   repairing: boolean;
+}
+
+interface TowerSummary extends Point {
+  id: string;
+  towerType: string;
+  guildTag: string;
+  hp: number;
+  maxHp: number;
 }
 
 interface NpcSummary extends Point {
@@ -186,6 +234,7 @@ export function App() {
   const [npcs, setNpcs] = useState<NpcSummary[]>([]);
   const [monsters, setMonsters] = useState<MonsterSummary[]>([]);
   const [glitters, setGlitters] = useState<GlitterSummary[]>([]);
+  const [towers, setTowers] = useState<TowerSummary[]>([]);
   const [muted, setMuted] = useState(() => seaAudio.isMuted());
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatChannel, setChatChannel] = useState<ChatChannel>("sector");
@@ -292,6 +341,8 @@ export function App() {
               destinationY: ship.destinationY,
               hp: ship.hp,
               maxHp: ship.maxHp,
+              vp: ship.vp ?? 0,
+              maxVp: ship.maxVp ?? 0,
               gold: ship.gold,
               doubloons: ship.doubloons ?? 0,
               xp: ship.xp,
@@ -306,10 +357,38 @@ export function App() {
               grapeshotCount: ship.grapeshotCount ?? 0,
               incendiaryShotCount: ship.incendiaryShotCount,
               apShotCount: ship.apShotCount ?? 0,
+              hollowShotCount: ship.hollowShotCount ?? 0,
+              frostflameShotCount: ship.frostflameShotCount ?? 0,
+              shrapnelShotCount: ship.shrapnelShotCount ?? 0,
+              wardbreakerShotCount: ship.wardbreakerShotCount ?? 0,
+              repairShotCount: ship.repairShotCount ?? 0,
+              leadHarpoonCount: ship.leadHarpoonCount ?? 0,
               barbedHarpoonCount: ship.barbedHarpoonCount,
+              ironHarpoonCount: ship.ironHarpoonCount ?? 0,
+              steelHarpoonCount: ship.steelHarpoonCount ?? 0,
+              gunpowderCount: ship.gunpowderCount ?? 0,
+              armorPlatesCount: ship.armorPlatesCount ?? 0,
+              swiftwindCount: ship.swiftwindCount ?? 0,
+              patchCount: ship.patchCount ?? 0,
+              rocketCount: ship.rocketCount ?? 0,
+              mineCount: ship.mineCount ?? 0,
+              activeBuffs: ship.activeBuffs ?? "",
               salvageKeys: ship.salvageKeys ?? 0,
               repairing: ship.repairing,
             })),
+          );
+          setTowers(
+            active.state.towers
+              ? [...active.state.towers].map(([id, t]) => ({
+                  id,
+                  towerType: t.towerType,
+                  guildTag: t.guildTag ?? "",
+                  x: t.x,
+                  y: t.y,
+                  hp: t.hp,
+                  maxHp: t.maxHp,
+                }))
+              : [],
           );
           setNpcs(
             active.state.npcs
@@ -512,6 +591,12 @@ export function App() {
     setError("");
   }, []);
 
+  const useActionItem = useCallback((itemId: ActionItemId) => {
+    if (!room.current) return;
+    room.current.send("useActionItem", { itemId });
+    setError("");
+  }, []);
+
   const toggleRepair = useCallback(() => {
     const active = room.current;
     if (!active) return;
@@ -545,7 +630,7 @@ export function App() {
   let lockedTarget: {
     id: string;
     name: string;
-    kind: "ship" | "npc" | "monster";
+    kind: "ship" | "npc" | "monster" | "tower";
     hp: number;
     maxHp: number;
     distance: number;
@@ -576,6 +661,19 @@ export function App() {
           maxHp: m.maxHp,
           distance: Math.round(Math.hypot(m.x - own.x, m.y - own.y)),
           inSafeHarbor: isPointInSafeHarbor(m, activeMap.islands),
+        };
+      }
+    } else if (lockedParsed.kind === "tower") {
+      const tw = towers.find(x => x.id === lockedParsed.entityId);
+      if (tw) {
+        lockedTarget = {
+          id: own.targetId,
+          name: `${tw.guildTag ? `[${tw.guildTag}] ` : ""}${tw.towerType} Tower`,
+          kind: "tower",
+          hp: tw.hp,
+          maxHp: tw.maxHp,
+          distance: Math.round(Math.hypot(tw.x - own.x, tw.y - own.y)),
+          inSafeHarbor: isPointInSafeHarbor(tw, activeMap.islands),
         };
       }
     } else if (lockedParsed.kind === "ship") {
@@ -609,6 +707,7 @@ export function App() {
     own &&
       lockedTarget &&
       lockedTarget.kind !== "monster" &&
+      lockedTarget.kind !== "tower" &&
       !safeHarbor &&
       !lockedTarget.inSafeHarbor &&
       (lockedTarget.kind !== "ship" || activeMap.pvpMode === "full") &&
@@ -632,9 +731,21 @@ export function App() {
       aggressive: n.aggressive,
     })),
     ...monsters.map(m => ({ id: m.id, x: m.x, y: m.y, kind: "monster" as const })),
+    ...towers.map(t => ({ id: t.id, x: t.x, y: t.y, kind: "tower" as const })),
   ];
 
   const nearbyContacts = [
+    ...towers.map(t => ({
+      targetId: formatTargetId("tower", t.id),
+      name: `${t.guildTag ? `[${t.guildTag}] ` : ""}${t.towerType} Tower`,
+      kind: "tower" as const,
+      tag: "Tower",
+      x: t.x,
+      y: t.y,
+      hp: t.hp,
+      maxHp: t.maxHp,
+      dist: own ? Math.round(Math.hypot(t.x - own.x, t.y - own.y)) : 0,
+    })),
     ...npcs.map(n => ({
       targetId: formatTargetId("npc", n.id),
       name: n.name,
@@ -872,6 +983,24 @@ export function App() {
                       <div className="command-dock" aria-label="Target and weapon controls">
                         <div className="dock-top-row">
                           <div className="dock-own-status">
+                            {own.maxVp > 0 && (
+                              <div className="dock-vp-wrap">
+                                <div className="dock-hp-line">
+                                  <span className="dock-hp-label">VP</span>
+                                  <strong id="own-vp">
+                                    {Math.round(own.vp)} / {Math.round(own.maxVp)} VP
+                                  </strong>
+                                </div>
+                                <div className="hp-track vp-track" aria-hidden="true">
+                                  <div
+                                    className="hp-fill hp-vp"
+                                    style={{
+                                      width: `${Math.max(0, Math.min(100, (own.vp / Math.max(1, own.maxVp)) * 100))}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            )}
                             <div className="dock-hp-line">
                               <span className="dock-hp-label">
                                 HP
@@ -1019,7 +1148,7 @@ export function App() {
                               </button>
                             );
                           })}
-                          {(["bronze_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map(
+                          {(["copper_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map(
                             (ammoId, idx) => {
                               const spec = AMMO_CATALOG[ammoId];
                               const stock =
@@ -1052,6 +1181,100 @@ export function App() {
                               );
                             },
                           )}
+                        </div>
+                        <div className="tactical-action-bar" aria-label="Tactical action items and reserve ammo">
+                          {ACTION_ITEM_IDS.map(itemId => {
+                            const spec = ACTION_ITEM_CATALOG[itemId];
+                            const stock =
+                              itemId === "black_gunpowder"
+                                ? own.gunpowderCount
+                                : itemId === "armor_plates"
+                                  ? own.armorPlatesCount
+                                  : itemId === "swiftwind"
+                                    ? own.swiftwindCount
+                                    : itemId === "emergency_patch"
+                                      ? own.patchCount
+                                      : itemId === "dragonfire_rocket"
+                                        ? own.rocketCount
+                                        : own.mineCount;
+                            const buffKey =
+                              itemId === "black_gunpowder"
+                                ? "powder"
+                                : itemId === "armor_plates"
+                                  ? "plates"
+                                  : itemId === "swiftwind"
+                                    ? "swift"
+                                    : "";
+                            const isBuffActive =
+                              Boolean(buffKey) && own.activeBuffs.split(",").includes(buffKey);
+                            return (
+                              <button
+                                key={itemId}
+                                type="button"
+                                className={
+                                  isBuffActive ? "action-slot action-slot--active" : "action-slot"
+                                }
+                                title={spec.description}
+                                aria-label={`${spec.name} (${stock})`}
+                                disabled={stock <= 0}
+                                onClick={() => useActionItem(itemId)}
+                              >
+                                <img
+                                  className="qb-art-icon"
+                                  src={ACTION_ITEM_ICONS[itemId]}
+                                  alt=""
+                                  width={18}
+                                  height={18}
+                                />
+                                <span className="qb-label">{spec.shortLabel}</span>
+                                <span className="qb-count">{stock}</span>
+                              </button>
+                            );
+                          })}
+                          {EXTRA_QUICKBAR_AMMO.map(ammoId => {
+                            const stock =
+                              ammoId === "hollow_shot"
+                                ? own.hollowShotCount
+                                : ammoId === "frostflame_shot"
+                                  ? own.frostflameShotCount
+                                  : ammoId === "shrapnel_shot"
+                                    ? own.shrapnelShotCount
+                                    : ammoId === "wardbreaker_shot"
+                                      ? own.wardbreakerShotCount
+                                      : ammoId === "repair_shot"
+                                        ? own.repairShotCount
+                                        : ammoId === "lead_harpoon"
+                                          ? own.leadHarpoonCount
+                                          : ammoId === "iron_harpoon"
+                                            ? own.ironHarpoonCount
+                                            : own.steelHarpoonCount;
+                            if (stock <= 0) return null;
+                            const spec = AMMO_CATALOG[ammoId];
+                            const active =
+                              spec.kind === "harpoon"
+                                ? own.harpoonType === ammoId
+                                : own.ammoType === ammoId;
+                            return (
+                              <button
+                                key={ammoId}
+                                type="button"
+                                aria-label={`${spec.name} (${stock})`}
+                                title={spec.name}
+                                className={active ? "action-slot action-slot--active" : "action-slot"}
+                                onClick={() => setAmmo(ammoId)}
+                              >
+                                <img
+                                  className="qb-art-icon"
+                                  src={AMMO_ICONS[ammoId]}
+                                  alt=""
+                                  width={18}
+                                  height={18}
+                                />
+                                <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                                <span className="qb-count">{stock}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     ) : undefined

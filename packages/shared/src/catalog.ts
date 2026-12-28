@@ -1,4 +1,16 @@
 import type { AchievementId } from "./achievements.js";
+import {
+  BOARDING_GEAR_CATALOG,
+  CASTLE_CATALOG,
+  GEM_CATALOG,
+  type ActionItemId,
+  type BoardingGearId,
+  type CastleSectionId,
+  type EquippedCastles,
+  type EquippedGems,
+  type GemSlotId,
+  type GemId,
+} from "./builds.js";
 import { COMBAT } from "./combat.js";
 import type { MapId } from "./maps.js";
 
@@ -11,21 +23,42 @@ export type ShipHullId =
 export type CannonId =
   | "iron_six_pounder"
   | "brass_twelve_pounder"
-  | "admiralty_eighteen_pounder";
+  | "admiralty_eighteen_pounder"
+  | "rapid_culverin"
+  | "siege_mortar"
+  | "treasury_cannon"
+  | "repair_cannon";
 export type AmmoTypeId =
   | "round_shot"
   | "chain_shot"
   | "grapeshot"
   | "incendiary_shot"
   | "ap_shot"
+  | "hollow_shot"
+  | "frostflame_shot"
+  | "shrapnel_shot"
+  | "wardbreaker_shot"
+  | "repair_shot"
+  | "copper_harpoon"
+  | "lead_harpoon"
   | "bronze_harpoon"
-  | "barbed_harpoon";
+  | "barbed_harpoon"
+  | "iron_harpoon"
+  | "steel_harpoon";
 export type LimitedAmmoId =
   | "chain_shot"
   | "grapeshot"
   | "incendiary_shot"
   | "ap_shot"
-  | "barbed_harpoon";
+  | "hollow_shot"
+  | "frostflame_shot"
+  | "shrapnel_shot"
+  | "wardbreaker_shot"
+  | "repair_shot"
+  | "lead_harpoon"
+  | "barbed_harpoon"
+  | "iron_harpoon"
+  | "steel_harpoon";
 export type QuestId =
   | "trial_mate"
   | "bounty_kelp"
@@ -127,6 +160,11 @@ export interface CannonSpec {
   price: number;
   doubloonPrice?: number;
   damagePerCannon: number;
+  reloadDeltaMs?: number;
+  goldBonusPct?: number;
+  xpBonusPct?: number;
+  allyHealPerGun?: number;
+  specialty?: boolean;
   description: string;
 }
 
@@ -153,7 +191,101 @@ export const CANNON_CATALOG: Record<CannonId, CannonSpec> = {
     damagePerCannon: 10,
     description: "Rare Admiralty ordnance forged for Doubloons; deals heavy broadside damage.",
   },
+  rapid_culverin: {
+    id: "rapid_culverin",
+    name: "Rapid Culverin",
+    price: 135,
+    damagePerCannon: 6,
+    reloadDeltaMs: -40,
+    specialty: true,
+    description: "Long-barrel bronze gun shaving 40ms off broadside reload (1.5s floor).",
+  },
+  siege_mortar: {
+    id: "siege_mortar",
+    name: "Heavy Siege Mortar",
+    price: 180,
+    damagePerCannon: 11,
+    reloadDeltaMs: 35,
+    specialty: true,
+    description: "Devastating short-barrel mortar trading +35ms reload for crushing hits.",
+  },
+  treasury_cannon: {
+    id: "treasury_cannon",
+    name: "Admiralty Treasury Gun",
+    price: 0,
+    doubloonPrice: 30,
+    damagePerCannon: 8,
+    goldBonusPct: 0.03,
+    xpBonusPct: 0.03,
+    specialty: true,
+    description: "Gilded prize gun adding +3% Gold and +3% XP yield per mounted barrel.",
+  },
+  repair_cannon: {
+    id: "repair_cannon",
+    name: "Repair Cannon",
+    price: 140,
+    damagePerCannon: 3,
+    allyHealPerGun: 12,
+    specialty: true,
+    description: "Fires Repair Shot to restore +12 allied hull HP per mounted cannon.",
+  },
 };
+
+export const CANNON_IDS: readonly CannonId[] = [
+  "iron_six_pounder",
+  "brass_twelve_pounder",
+  "admiralty_eighteen_pounder",
+  "rapid_culverin",
+  "siege_mortar",
+  "treasury_cannon",
+  "repair_cannon",
+] as const;
+
+export const LIMITED_AMMO_IDS: readonly LimitedAmmoId[] = [
+  "chain_shot",
+  "grapeshot",
+  "incendiary_shot",
+  "ap_shot",
+  "hollow_shot",
+  "frostflame_shot",
+  "shrapnel_shot",
+  "wardbreaker_shot",
+  "repair_shot",
+  "lead_harpoon",
+  "barbed_harpoon",
+  "iron_harpoon",
+  "steel_harpoon",
+] as const;
+
+export function emptyLimitedAmmo(): Record<LimitedAmmoId, number> {
+  return {
+    chain_shot: 0,
+    grapeshot: 0,
+    incendiary_shot: 0,
+    ap_shot: 0,
+    hollow_shot: 0,
+    frostflame_shot: 0,
+    shrapnel_shot: 0,
+    wardbreaker_shot: 0,
+    repair_shot: 0,
+    lead_harpoon: 0,
+    barbed_harpoon: 0,
+    iron_harpoon: 0,
+    steel_harpoon: 0,
+  };
+}
+
+export function emptyCannons(starterIron = 0): Record<CannonId, number> {
+  return {
+    iron_six_pounder: starterIron,
+    brass_twelve_pounder: 0,
+    admiralty_eighteen_pounder: 0,
+    rapid_culverin: 0,
+    siege_mortar: 0,
+    treasury_cannon: 0,
+    repair_cannon: 0,
+  };
+}
 
 export interface AmmoSpec {
   id: AmmoTypeId;
@@ -161,7 +293,10 @@ export interface AmmoSpec {
   kind: "cannon" | "harpoon";
   bundleSize: number;
   price: number;
+  doubloonPrice?: number;
   damageMultiplier: number;
+  npcDamageMultiplier?: number;
+  vpDamageMultiplier?: number;
   slowFactor?: number;
   slowMs?: number;
   burnDamage?: number;
@@ -169,6 +304,9 @@ export interface AmmoSpec {
   burnIntervalMs?: number;
   stripsMarines?: number;
   weakenBoardingMs?: number;
+  isRepairAmmo?: boolean;
+  baseHeal?: number;
+  hidden?: boolean;
   description: string;
 }
 
@@ -225,6 +363,78 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     damageMultiplier: 1.65,
     description: "Hardened steel shot dealing 65% bonus hull damage against ironclads and flagships.",
   },
+  hollow_shot: {
+    id: "hollow_shot",
+    name: "Hollow Shot",
+    kind: "cannon",
+    bundleSize: 30,
+    price: 25,
+    damageMultiplier: 1.25,
+    description: "Dependable Gold workhorse shell dealing 25% bonus broadside damage.",
+  },
+  frostflame_shot: {
+    id: "frostflame_shot",
+    name: "Frostflame Shot",
+    kind: "cannon",
+    bundleSize: 25,
+    price: 0,
+    doubloonPrice: 8,
+    damageMultiplier: 1.45,
+    slowFactor: 0.6,
+    slowMs: 4500,
+    description: "Elite chilled incendiary shell dealing +45% dmg and slowing targets by 40% for 4.5s.",
+  },
+  shrapnel_shot: {
+    id: "shrapnel_shot",
+    name: "Shrapnel Shot",
+    kind: "cannon",
+    bundleSize: 25,
+    price: 0,
+    doubloonPrice: 10,
+    damageMultiplier: 1.35,
+    npcDamageMultiplier: 1.85,
+    description: "Anti-fleet canister dealing +35% PvP dmg and +85% bonus damage to NPCs and Bosses.",
+  },
+  wardbreaker_shot: {
+    id: "wardbreaker_shot",
+    name: "Ward-Breaker Shot",
+    kind: "cannon",
+    bundleSize: 25,
+    price: 0,
+    doubloonPrice: 10,
+    damageMultiplier: 1.3,
+    vpDamageMultiplier: 2.2,
+    description: "Arcane shell tearing through Shield (VP) barriers at 2.2× shield damage.",
+  },
+  repair_shot: {
+    id: "repair_shot",
+    name: "Repair Shot",
+    kind: "cannon",
+    bundleSize: 20,
+    price: 25,
+    damageMultiplier: 0,
+    isRepairAmmo: true,
+    baseHeal: 22,
+    description: "Restores allied captain hull HP (boosted by mounted Repair Cannons).",
+  },
+  copper_harpoon: {
+    id: "copper_harpoon",
+    name: "Copper Harpoons",
+    kind: "harpoon",
+    bundleSize: 0,
+    price: 0,
+    damageMultiplier: 1.0,
+    description: "Unlimited Tier 1 starter bolts for hunting coastal sea monsters.",
+  },
+  lead_harpoon: {
+    id: "lead_harpoon",
+    name: "Lead Harpoons",
+    kind: "harpoon",
+    bundleSize: 25,
+    price: 15,
+    damageMultiplier: 1.2,
+    description: "Weighted Tier 2 bolts dealing 20% bonus damage to sea monsters.",
+  },
   bronze_harpoon: {
     id: "bronze_harpoon",
     name: "Bronze Harpoons",
@@ -232,16 +442,37 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     bundleSize: 0,
     price: 0,
     damageMultiplier: 1.0,
+    hidden: true,
     description: "Unlimited starter bolts for hunting sea monsters.",
   },
   barbed_harpoon: {
     id: "barbed_harpoon",
-    name: "Barbed Harpoons",
+    name: "Bronze Barbed Harpoons",
     kind: "harpoon",
     bundleSize: 20,
     price: 25,
     damageMultiplier: 1.45,
-    description: "Heavy barbed bolts dealing 45% bonus damage to sea monsters.",
+    description: "Heavy Tier 3 barbed bolts dealing 45% bonus damage to sea monsters.",
+  },
+  iron_harpoon: {
+    id: "iron_harpoon",
+    name: "Iron Harpoons",
+    kind: "harpoon",
+    bundleSize: 20,
+    price: 0,
+    doubloonPrice: 10,
+    damageMultiplier: 1.85,
+    description: "Forged Tier 4 Doubloon bolts dealing 85% bonus damage to sea monsters.",
+  },
+  steel_harpoon: {
+    id: "steel_harpoon",
+    name: "Steel Harpoons",
+    kind: "harpoon",
+    bundleSize: 15,
+    price: 0,
+    doubloonPrice: 18,
+    damageMultiplier: 2.35,
+    description: "Endgame Tier 5 steel bolts dealing 135% bonus damage to leviathans.",
   },
 };
 
@@ -461,6 +692,7 @@ export interface QuestSpec {
   rewardGold: number;
   rewardXp: number;
   promoteToRank?: number;
+  bonusCannonSlots?: number;
 }
 
 export const QUEST_CATALOG: Record<QuestId, QuestSpec> = {
@@ -489,6 +721,7 @@ export const QUEST_CATALOG: Record<QuestId, QuestSpec> = {
     rewardGold: 300,
     rewardXp: 80,
     promoteToRank: 3,
+    bonusCannonSlots: 1,
   },
   trial_captain: {
     id: "trial_captain",
@@ -498,6 +731,7 @@ export const QUEST_CATALOG: Record<QuestId, QuestSpec> = {
     rewardGold: 450,
     rewardXp: 140,
     promoteToRank: 4,
+    bonusCannonSlots: 1,
   },
   trial_commodore: {
     id: "trial_commodore",
@@ -507,6 +741,7 @@ export const QUEST_CATALOG: Record<QuestId, QuestSpec> = {
     rewardGold: 750,
     rewardXp: 260,
     promoteToRank: 5,
+    bonusCannonSlots: 2,
   },
 };
 
@@ -566,11 +801,18 @@ export interface CaptainProfile {
   bossesSunk: number;
   visitedMaps: MapId[];
   claimedAchievements: AchievementId[];
+  actionItems: Record<ActionItemId, number>;
+  boardingGear: BoardingGearId[];
+  castles: EquippedCastles;
+  ownedGems: GemId[];
+  equippedGems: EquippedGems;
 }
 
 export interface ComputedShipStats {
   assetId: "ship_cutter" | "ship_corvette" | "ship_frigate" | "ship_dreadnought";
   maxHp: number;
+  maxVp: number;
+  vpRegenPerSecond: number;
   speed: number;
   cannonDamage: number;
   harpoonDamage: number;
@@ -578,28 +820,151 @@ export interface ComputedShipStats {
   repairPerSecond: number;
   goldMultiplier: number;
   xpMultiplier: number;
+  damageReductionPct: number;
+  critChancePct: number;
   marines: number;
+  boardingAttack: number;
+  boardingDefense: number;
+  boardingGoldMultiplier: number;
+  allyRepairPower: number;
   cannonCount: number;
   cannonSlots: number;
 }
 
+const CANNON_FIT_PRIORITY: readonly CannonId[] = [
+  "siege_mortar",
+  "admiralty_eighteen_pounder",
+  "treasury_cannon",
+  "brass_twelve_pounder",
+  "rapid_culverin",
+  "iron_six_pounder",
+  "repair_cannon",
+];
+
 export function computeShipStats(
   profile: { activeShipId: ShipHullId; cannons: Partial<Record<CannonId, number>> } &
-    Partial<Pick<CaptainProfile, "crew" | "marines" | "equipment" | "guildPerkLevel">>,
+    Partial<
+      Pick<
+        CaptainProfile,
+        | "crew"
+        | "marines"
+        | "equipment"
+        | "guildPerkLevel"
+        | "completedQuests"
+        | "boardingGear"
+        | "castles"
+        | "equippedGems"
+      >
+    >,
 ): ComputedShipStats {
   const hull = SHIP_HULLS[profile.activeShipId] ?? SHIP_HULLS.ship_cutter;
-  const ironCount = Math.max(0, profile.cannons.iron_six_pounder ?? 0);
-  const brassCount = Math.max(0, profile.cannons.brass_twelve_pounder ?? 0);
-  const admiraltyCount = Math.max(0, profile.cannons.admiralty_eighteen_pounder ?? 0);
+  let bonusSlots = 0;
+  for (const qId of profile.completedQuests ?? []) {
+    bonusSlots += QUEST_CATALOG[qId]?.bonusCannonSlots ?? 0;
+  }
+  const totalSlots = hull.cannonSlots + bonusSlots;
 
-  const fittedAdmiralty = Math.min(hull.cannonSlots, admiraltyCount);
-  const fittedBrass = Math.min(hull.cannonSlots - fittedAdmiralty, brassCount);
-  const fittedIron = Math.min(hull.cannonSlots - fittedAdmiralty - fittedBrass, ironCount);
+  let remainingSlots = totalSlots;
+  let fittedCannonDmg = 0;
+  let fittedReloadDelta = 0;
+  let fittedGoldPct = 0;
+  let fittedXpPct = 0;
+  let fittedAllyHeal = 0;
+  let cannonCount = 0;
+
+  for (const cid of CANNON_FIT_PRIORITY) {
+    const owned = Math.max(0, profile.cannons[cid] ?? 0);
+    if (owned <= 0 || remainingSlots <= 0) continue;
+    const fit = Math.min(remainingSlots, owned);
+    const spec = CANNON_CATALOG[cid];
+    remainingSlots -= fit;
+    cannonCount += fit;
+    fittedCannonDmg += fit * spec.damagePerCannon;
+    fittedReloadDelta += fit * (spec.reloadDeltaMs ?? 0);
+    fittedGoldPct += fit * (spec.goldBonusPct ?? 0);
+    fittedXpPct += fit * (spec.xpBonusPct ?? 0);
+    fittedAllyHeal += fit * (spec.allyHealPerGun ?? 0);
+  }
 
   const eq = profile.equipment ?? STARTER_EQUIPMENT;
   const sails = EQUIPMENT_CATALOG[eq.sails] ?? EQUIPMENT_CATALOG.canvas_sails;
   const plating = EQUIPMENT_CATALOG[eq.plating] ?? EQUIPMENT_CATALOG.oak_planks;
   const figurehead = EQUIPMENT_CATALOG[eq.figurehead] ?? EQUIPMENT_CATALOG.none;
+
+  // Castles
+  let castleReloadDelta = 0;
+  let castleCannonDmg = 0;
+  let castleHarpoonDmg = 0;
+  let castleCritPct = 0;
+  let castleEcoPct = 0;
+  let castleSpeed = 0;
+  let castleHp = 0;
+  let castleVp = 0;
+  let castleVpRegen = 0;
+  let castleDmgRed = 0;
+
+  const castles = profile.castles ?? {};
+  for (const section of ["forecastle", "topcastle", "aftcastle", "wardhouse"] as CastleSectionId[]) {
+    const installed = castles[section];
+    if (!installed) continue;
+    const spec = CASTLE_CATALOG[installed.moduleId];
+    if (!spec || spec.section !== section) continue;
+    const lv = Math.max(0, Math.min(spec.maxLevel, Math.floor(installed.level)));
+    if (lv <= 0) continue;
+    castleReloadDelta += lv * (spec.reloadDeltaPerLevel ?? 0);
+    castleCannonDmg += lv * (spec.cannonDmgPerLevel ?? 0);
+    castleHarpoonDmg += lv * (spec.harpoonDmgPerLevel ?? 0);
+    castleCritPct += lv * (spec.critPctPerLevel ?? 0);
+    castleEcoPct += lv * (spec.economyPctPerLevel ?? 0);
+    castleSpeed += lv * (spec.speedPerLevel ?? 0);
+    castleHp += lv * (spec.hpPerLevel ?? 0);
+    castleVp += lv * (spec.vpPerLevel ?? 0);
+    castleVpRegen += lv * (spec.vpRegenPerLevel ?? 0);
+    castleDmgRed += lv * (spec.dmgReductionPctPerLevel ?? 0);
+  }
+
+  // Gems
+  let gemCannonDmg = 0;
+  let gemCritPct = 0;
+  let gemHarpoonDmg = 0;
+  let gemHp = 0;
+  let gemVp = 0;
+  let gemDmgRed = 0;
+  let gemSpeed = 0;
+  let gemEcoPct = 0;
+  let gemBoardAtk = 0;
+  let gemBoardDef = 0;
+
+  const equippedGems = profile.equippedGems ?? {};
+  for (const slot of ["offense_1", "offense_2", "defense_1", "defense_2", "special"] as GemSlotId[]) {
+    const gemId = equippedGems[slot];
+    if (!gemId) continue;
+    const spec = GEM_CATALOG[gemId];
+    if (!spec) continue;
+    gemCannonDmg += spec.cannonDmg ?? 0;
+    gemCritPct += spec.critPct ?? 0;
+    gemHarpoonDmg += spec.harpoonDmg ?? 0;
+    gemHp += spec.maxHp ?? 0;
+    gemVp += spec.maxVp ?? 0;
+    gemDmgRed += spec.dmgReductionPct ?? 0;
+    gemSpeed += spec.speed ?? 0;
+    gemEcoPct += spec.economyPct ?? 0;
+    gemBoardAtk += spec.boardingAtk ?? 0;
+    gemBoardDef += spec.boardingDef ?? 0;
+  }
+
+  // Boarding Gear
+  const marines = Math.max(0, profile.marines ?? 0);
+  let gearAtkPerMarine = 0;
+  let gearDefPerMarine = 0;
+  let boardingGoldMultiplier = 1;
+  for (const gId of profile.boardingGear ?? []) {
+    const gSpec = BOARDING_GEAR_CATALOG[gId];
+    if (!gSpec) continue;
+    gearAtkPerMarine += gSpec.atkPerMarine;
+    gearDefPerMarine += gSpec.defPerMarine;
+    boardingGoldMultiplier *= gSpec.bonusGoldMult;
+  }
 
   const crewSet = new Set(profile.crew ?? []);
   const perkLevel = Math.max(0, Math.min(3, Math.floor(profile.guildPerkLevel ?? 0)));
@@ -607,21 +972,26 @@ export function computeShipStats(
 
   const cannonDamage =
     8 +
-    fittedAdmiralty * CANNON_CATALOG.admiralty_eighteen_pounder.damagePerCannon +
-    fittedBrass * CANNON_CATALOG.brass_twelve_pounder.damagePerCannon +
-    fittedIron * CANNON_CATALOG.iron_six_pounder.damagePerCannon +
+    fittedCannonDmg +
     sails.bonusCannonDamage +
     plating.bonusCannonDamage +
-    figurehead.bonusCannonDamage;
+    figurehead.bonusCannonDamage +
+    castleCannonDmg +
+    gemCannonDmg;
 
   const harpoonDamage =
     COMBAT.baseHarpoonDamage +
     (hull.cannonSlots - SHIP_HULLS.ship_cutter.cannonSlots) * 2 +
-    Math.floor(figurehead.bonusCannonDamage / 2);
+    Math.floor(figurehead.bonusCannonDamage / 2) +
+    castleHarpoonDmg +
+    gemHarpoonDmg;
 
-  const maxHp = hull.maxHp + sails.bonusHp + plating.bonusHp + figurehead.bonusHp;
+  const maxHp = hull.maxHp + sails.bonusHp + plating.bonusHp + figurehead.bonusHp + castleHp + gemHp;
+  const maxVp = castleVp + gemVp;
+  const vpRegenPerSecond = maxVp > 0 ? Math.max(4, castleVpRegen + (gemVp > 0 ? 4 : 0)) : 0;
 
-  const baseSpeed = hull.speed + sails.bonusSpeed + plating.bonusSpeed + figurehead.bonusSpeed;
+  const baseSpeed =
+    hull.speed + sails.bonusSpeed + plating.bonusSpeed + figurehead.bonusSpeed + castleSpeed + gemSpeed;
   const speedMult =
     (crewSet.has("navigator") ? 1.12 : 1) *
     doctrineMult *
@@ -629,19 +999,37 @@ export function computeShipStats(
     plating.speedMultiplier *
     figurehead.speedMultiplier;
 
-  const cannonReloadMs = crewSet.has("cannoneer")
+  const baseReload = crewSet.has("cannoneer")
     ? Math.round(COMBAT.cannonReloadMs * 0.85)
     : COMBAT.cannonReloadMs;
+  const cannonReloadMs = Math.max(
+    COMBAT.minCannonReloadMs,
+    baseReload + fittedReloadDelta + castleReloadDelta,
+  );
+
   const baseRepair = crewSet.has("surgeon")
     ? COMBAT.repairPerSecond * 1.45
     : COMBAT.repairPerSecond;
   const repairPerSecond = Math.round(baseRepair * doctrineMult);
-  const goldMultiplier = crewSet.has("quartermaster") ? 1.25 : 1;
-  const xpMultiplier = sails.xpMultiplier * plating.xpMultiplier * figurehead.xpMultiplier;
+  const goldMultiplier =
+    (crewSet.has("quartermaster") ? 1.25 : 1) + fittedGoldPct + castleEcoPct + gemEcoPct;
+  const xpMultiplier =
+    sails.xpMultiplier * plating.xpMultiplier * figurehead.xpMultiplier +
+    fittedXpPct +
+    castleEcoPct +
+    gemEcoPct;
+
+  const damageReductionPct = Math.max(0, Math.min(0.35, castleDmgRed + gemDmgRed));
+  const critChancePct = Math.max(0, Math.min(0.35, castleCritPct + gemCritPct));
+
+  const boardingAttack = 25 + marines * (2 + gearAtkPerMarine) + gemBoardAtk;
+  const boardingDefense = marines * (2 + gearDefPerMarine) + gemBoardDef;
 
   return {
     assetId: hull.assetId,
     maxHp,
+    maxVp,
+    vpRegenPerSecond,
     speed: Math.round(baseSpeed * speedMult),
     cannonDamage,
     harpoonDamage,
@@ -649,9 +1037,15 @@ export function computeShipStats(
     repairPerSecond,
     goldMultiplier,
     xpMultiplier,
-    marines: Math.max(0, profile.marines ?? 0),
-    cannonCount: fittedAdmiralty + fittedBrass + fittedIron,
-    cannonSlots: hull.cannonSlots,
+    damageReductionPct,
+    critChancePct,
+    marines,
+    boardingAttack,
+    boardingDefense,
+    boardingGoldMultiplier,
+    allyRepairPower: fittedAllyHeal,
+    cannonCount,
+    cannonSlots: totalSlots,
   };
 }
 

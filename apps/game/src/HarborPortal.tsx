@@ -1,29 +1,48 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ACHIEVEMENT_CATALOG,
+  ACTION_ITEM_CATALOG,
+  ACTION_ITEM_IDS,
   AMMO_CATALOG,
+  BOARDING_GEAR_CATALOG,
+  BOARDING_GEAR_IDS,
   CANNON_CATALOG,
+  CANNON_IDS,
+  CASTLE_CATALOG,
+  CASTLE_SECTIONS,
   CREW_CATALOG,
   EQUIPMENT_CATALOG,
+  GEM_CATALOG,
+  GEM_SLOTS,
   GUILD_DOCTRINE_TIERS,
+  ISLAND_TOWER_SLOTS,
+  ISLAND_TOWER_TYPES,
   MAPS,
   MARINE_BUNDLE,
   QUEST_CATALOG,
   SALVAGE_KEY,
   SHIP_HULLS,
   SOCIAL,
+  castleUpgradeCost,
   computeShipStats,
   evaluateAchievements,
   isQuestComplete,
   rankTitle,
   type AchievementId,
+  type ActionItemId,
   type AuctionLotView,
+  type BoardingGearId,
   type CannonId,
   type CaptainProfile,
+  type CastleModuleId,
+  type CastleSectionId,
   type CrewSpecialistId,
   type EquipmentId,
+  type GemId,
+  type GemSlotId,
   type GuildInfo,
   type GuildListItem,
+  type IslandTowerType,
   type LeaderboardSnapshot,
   type LimitedAmmoId,
   type LogbookEntry,
@@ -33,22 +52,28 @@ import {
   type TerritoryInfo,
 } from "@seebataillon/shared";
 import {
+  ACTION_ITEM_ICONS,
   AMMO_ICONS,
+  BOARDING_GEAR_ICONS,
   CANNON_ICONS,
+  CASTLE_ICON,
   CREW_ICONS,
   DISTRICT_META,
   EQUIPMENT_SLOT_ICONS,
+  GEM_ICON,
   KEY_ICON,
   QUEST_SEAL_ICON,
   SHIP_PREVIEW_ICONS,
+  TOWER_ICON,
   auctionLotIcon,
   type HarborTab,
 } from "./harborAssets";
 
-type FoundryFilter = "all" | "cannons" | "ammo" | "harpoons";
+type ShipyardView = "hulls" | "castles" | "gems";
+type FoundryFilter = "all" | "cannons" | "ammo" | "harpoons" | "actions";
 type ExchangeFilter = "all" | "sails" | "plating" | "figurehead" | "keys";
-type FoundryKey = CannonId | LimitedAmmoId;
-type TavernKey = "marines" | CrewSpecialistId;
+type FoundryKey = CannonId | LimitedAmmoId | ActionItemId;
+type TavernKey = "marines" | CrewSpecialistId | BoardingGearId;
 type ExchangeKey = "salvage_key" | EquipmentId;
 
 const LIMITED_AMMO_ORDER: readonly LimitedAmmoId[] = [
@@ -56,7 +81,22 @@ const LIMITED_AMMO_ORDER: readonly LimitedAmmoId[] = [
   "grapeshot",
   "incendiary_shot",
   "ap_shot",
+  "hollow_shot",
+  "frostflame_shot",
+  "shrapnel_shot",
+  "wardbreaker_shot",
+  "repair_shot",
+  "lead_harpoon",
   "barbed_harpoon",
+  "iron_harpoon",
+  "steel_harpoon",
+];
+
+const CASTLE_SECTION_ORDER: readonly CastleSectionId[] = [
+  "forecastle",
+  "topcastle",
+  "aftcastle",
+  "wardhouse",
 ];
 
 async function apiGet<T>(path: string, token: string | null): Promise<T> {
@@ -152,9 +192,14 @@ export function HarborPortal({
   const [working, setWorking] = useState(false);
 
   // District filters & Inspector selections
+  const [shipyardView, setShipyardView] = useState<ShipyardView>("hulls");
   const [foundryFilter, setFoundryFilter] = useState<FoundryFilter>("all");
   const [exchangeFilter, setExchangeFilter] = useState<ExchangeFilter>("all");
   const [selectedShipId, setSelectedShipId] = useState<ShipHullId>("ship_cutter");
+  const [selectedCastleModuleId, setSelectedCastleModuleId] =
+    useState<CastleModuleId>("powder_hoist");
+  const [selectedGemId, setSelectedGemId] = useState<GemId>("gem_ruby_1");
+  const [selectedGemSlot, setSelectedGemSlot] = useState<GemSlotId>("offense_1");
   const [selectedFoundryKey, setSelectedFoundryKey] = useState<FoundryKey>("iron_six_pounder");
   const [selectedTavernKey, setSelectedTavernKey] = useState<TavernKey>("marines");
   const [selectedExchangeKey, setSelectedExchangeKey] = useState<ExchangeKey>("salvage_key");
@@ -405,6 +450,31 @@ export function HarborPortal({
     }
   }
 
+  async function submitBuildTower(
+    territoryId: string,
+    slot: number,
+    towerType: IslandTowerType,
+  ) {
+    setError("");
+    setNotice("");
+    setWorking(true);
+    try {
+      const data = await apiPost<{
+        profile: CaptainProfile;
+        guild: GuildInfo;
+        territories: TerritoryInfo[];
+      }>("/api/harbor/guilds/build-tower", { territoryId, slot, towerType }, token);
+      onProfileChange(data.profile);
+      setMyGuild(data.guild);
+      setTerritories(data.territories);
+      setNotice(`Built ${ISLAND_TOWER_TYPES[towerType].name} in Slot ${slot + 1}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not construct defense tower.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
   async function submitSendMessage(event: FormEvent) {
     event.preventDefault();
     setError("");
@@ -600,10 +670,7 @@ export function HarborPortal({
   const stats = computeShipStats(profile);
   const activeHull = SHIP_HULLS[profile.activeShipId];
   const currentMap = MAPS[profile.currentMapId] ?? MAPS["1-1"];
-  const totalCannons =
-    (profile.cannons.iron_six_pounder ?? 0) +
-    (profile.cannons.brass_twelve_pounder ?? 0) +
-    (profile.cannons.admiralty_eighteen_pounder ?? 0);
+  const totalCannons = CANNON_IDS.reduce((sum, id) => sum + (profile.cannons[id] ?? 0), 0);
   const achievementStatuses = evaluateAchievements(profile);
   const readyAchievementsCount = achievementStatuses.filter(a => a.unlocked && !a.claimed).length;
   const meta = DISTRICT_META[tab];
@@ -632,6 +699,96 @@ export function HarborPortal({
     }
 
     if (tab === "shipyard") {
+      if (shipyardView === "castles") {
+        const mod = CASTLE_CATALOG[selectedCastleModuleId] ?? CASTLE_CATALOG.powder_hoist;
+        const current = profile.castles[mod.section];
+        const curLv = current && current.moduleId === mod.id ? current.level : 0;
+        const nextLv = curLv + 1;
+        const maxed = curLv >= mod.maxLevel;
+        const rawCost = castleUpgradeCost(mod.section, Math.min(mod.maxLevel, nextLv));
+        const discount = profile.guildId && territories.some(t => t.ownerGuildId === profile.guildId) ? 0.9 : 1;
+        const goldCost = Math.max(1, Math.round(rawCost.gold * discount));
+        const priceText = rawCost.doubloons > 0 ? `${rawCost.doubloons} Db` : `${goldCost}g`;
+        const cantAfford =
+          !maxed &&
+          (rawCost.doubloons > 0
+            ? profile.doubloons < rawCost.doubloons
+            : profile.gold < goldCost);
+        return {
+          category: CASTLE_SECTIONS[mod.section].name,
+          name: mod.name,
+          image: CASTLE_ICON,
+          alt: mod.name,
+          price: maxed ? `Max Lv.${mod.maxLevel}` : priceText,
+          description: mod.description,
+          stats: [
+            { label: "Effect / Level", value: mod.bonusPerLevelText },
+            { label: "Current Level", value: `Lv.${curLv} / ${mod.maxLevel}` },
+            {
+              label: "Action",
+              value: current && current.moduleId !== mod.id ? `Replaces ${CASTLE_CATALOG[current.moduleId].name}` : maxed ? "Fully upgraded" : `Upgrade to Lv.${nextLv}`,
+            },
+          ],
+          actionLabel: maxed ? "Castle Maxed" : `Confirm: Build Lv.${nextLv} (${priceText})`,
+          actionDisabled: working || maxed || cantAfford,
+          onAction: () =>
+            void runAction(
+              "/api/harbor/shipyard/upgrade-castle",
+              { section: mod.section, moduleId: mod.id },
+              `${CASTLE_SECTIONS[mod.section].name} fitted with ${mod.name} Lv.${nextLv}.`,
+            ),
+        };
+      }
+      if (shipyardView === "gems") {
+        const gem = GEM_CATALOG[selectedGemId] ?? GEM_CATALOG.gem_ruby_1;
+        const owned = profile.ownedGems.includes(gem.id);
+        const equippedEntry = (Object.entries(profile.equippedGems) as Array<[GemSlotId, GemId | undefined]>).find(
+          ([, gid]) => gid === gem.id,
+        );
+        const priceText = gem.doubloonPrice ? `${gem.doubloonPrice} Db` : `${gem.price}g`;
+        const cantAfford =
+          !owned &&
+          (gem.doubloonPrice ? profile.doubloons < gem.doubloonPrice : profile.gold < gem.price);
+        return {
+          category: `${gem.category.toUpperCase()} GEM`,
+          name: gem.name,
+          image: GEM_ICON,
+          alt: gem.name,
+          price: owned ? (equippedEntry ? "Slotted" : "Owned") : priceText,
+          description: gem.description,
+          stats: [
+            { label: "Bonus", value: gem.bonusText },
+            { label: "Stat Type", value: gem.statType.replace("_", " ") },
+            { label: "Target Slot", value: selectedGemSlot.replace("_", " ") },
+          ],
+          actionLabel: !owned
+            ? `Confirm: Cut (${priceText})`
+            : equippedEntry
+              ? `Confirm: Unequip`
+              : `Confirm: Slot in ${selectedGemSlot.replace("_", " ")}`,
+          actionDisabled: working || cantAfford,
+          onAction: !owned
+            ? () =>
+                void runAction(
+                  "/api/harbor/shipyard/buy-gem",
+                  { gemId: gem.id },
+                  `Cut and vaulted ${gem.name}.`,
+                )
+            : equippedEntry
+              ? () =>
+                  void runAction(
+                    "/api/harbor/shipyard/equip-gem",
+                    { slot: equippedEntry[0], gemId: null },
+                    `Removed ${gem.name}.`,
+                  )
+              : () =>
+                  void runAction(
+                    "/api/harbor/shipyard/equip-gem",
+                    { slot: selectedGemSlot, gemId: gem.id },
+                    `Fitted ${gem.name} into ${selectedGemSlot.replace("_", " ")}.`,
+                  ),
+        };
+      }
       const spec = SHIP_HULLS[selectedShipId] ?? activeHull;
       const owned = profile.ownedShips.includes(spec.id);
       const active = profile.activeShipId === spec.id;
@@ -684,14 +841,46 @@ export function HarborPortal({
     }
 
     if (tab === "foundry") {
+      if (selectedFoundryKey in ACTION_ITEM_CATALOG) {
+        const id = selectedFoundryKey as ActionItemId;
+        const spec = ACTION_ITEM_CATALOG[id];
+        const count = profile.actionItems[id] ?? 0;
+        const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+        const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
+        const cantAfford = usesDb
+          ? profile.doubloons < (spec.doubloonPrice ?? 0)
+          : profile.gold < Math.round(spec.price * 0.9);
+        return {
+          category: "Tactical Item",
+          name: spec.name,
+          image: ACTION_ITEM_ICONS[id],
+          alt: spec.name,
+          price: `${priceText} / ${spec.bundleSize}`,
+          description: spec.description,
+          stats: [
+            { label: "Crate Size", value: `${spec.bundleSize} uses` },
+            { label: "Cooldown", value: `${Math.round(spec.cooldownMs / 1000)}s` },
+            { label: "In Stock", value: String(count) },
+          ],
+          actionLabel: `Confirm: Stock ${spec.bundleSize} (${priceText})`,
+          actionDisabled: working || cantAfford,
+          onAction: () =>
+            void runAction(
+              "/api/harbor/foundry/buy-action-item",
+              { itemId: id },
+              `Stocked ${spec.bundleSize}x ${spec.name}.`,
+            ),
+        };
+      }
       if (selectedFoundryKey in CANNON_CATALOG) {
         const id = selectedFoundryKey as CannonId;
         const spec = CANNON_CATALOG[id];
         const ownedCount = profile.cannons[id] ?? 0;
         const slotsFull = totalCannons >= stats.cannonSlots;
-        const hasWeaker = (Object.keys(CANNON_CATALOG) as CannonId[]).some(
+        const hasWeaker = CANNON_IDS.some(
           otherId =>
-            CANNON_CATALOG[otherId].damagePerCannon < spec.damagePerCannon &&
+            (CANNON_CATALOG[otherId].damagePerCannon < spec.damagePerCannon ||
+              (spec.specialty && otherId === "iron_six_pounder")) &&
             (profile.cannons[otherId] ?? 0) > 0,
         );
         const canUpgrade = slotsFull && hasWeaker;
@@ -702,7 +891,7 @@ export function HarborPortal({
           : profile.gold < spec.price;
         const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
         return {
-          category: "Deck Ordnance",
+          category: spec.specialty ? "Specialty Ordnance" : "Deck Ordnance",
           name: spec.name,
           image: CANNON_ICONS[id],
           alt: spec.name,
@@ -733,20 +922,29 @@ export function HarborPortal({
       const ammoId = selectedFoundryKey as LimitedAmmoId;
       const spec = AMMO_CATALOG[ammoId];
       const count = profile.ammo[ammoId] ?? 0;
-      const cantAfford = profile.gold < spec.price;
+      const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+      const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
+      const cantAfford = usesDb
+        ? profile.doubloons < (spec.doubloonPrice ?? 0)
+        : profile.gold < spec.price;
       return {
         category: spec.kind === "harpoon" ? "Harpoon Bolts" : "Cannon Shot",
         name: spec.name,
         image: AMMO_ICONS[ammoId],
         alt: spec.name,
-        price: `${spec.price}g / ${spec.bundleSize}`,
+        price: `${priceText} / ${spec.bundleSize}`,
         description: spec.description,
         stats: [
-          { label: "Damage Mult.", value: `${Math.round(spec.damageMultiplier * 100)}%` },
+          {
+            label: spec.isRepairAmmo ? "Base Heal" : "Damage Mult.",
+            value: spec.isRepairAmmo
+              ? `+${spec.baseHeal ?? 22} HP`
+              : `${Math.round(spec.damageMultiplier * 100)}%`,
+          },
           { label: "Crate Size", value: `${spec.bundleSize} rounds` },
           { label: "In Stock", value: String(count) },
         ],
-        actionLabel: `Confirm: Load ${spec.bundleSize} (${spec.price}g)`,
+        actionLabel: `Confirm: Load ${spec.bundleSize} (${priceText})`,
         actionDisabled: working || cantAfford,
         onAction: () =>
           void runAction(
@@ -758,6 +956,32 @@ export function HarborPortal({
     }
 
     if (tab === "tavern") {
+      if (selectedTavernKey in BOARDING_GEAR_CATALOG) {
+        const gId = selectedTavernKey as BoardingGearId;
+        const spec = BOARDING_GEAR_CATALOG[gId];
+        const owned = profile.boardingGear.includes(gId);
+        const cantAfford = !owned && profile.gold < spec.price;
+        return {
+          category: "Boarding Gear",
+          name: spec.name,
+          image: BOARDING_GEAR_ICONS[gId],
+          alt: spec.name,
+          price: owned ? "Equipped" : `${spec.price}g`,
+          description: spec.description,
+          stats: [
+            { label: "Atk / Marine", value: `+${spec.atkPerMarine}` },
+            { label: "Def / Marine", value: `+${spec.defPerMarine}` },
+          ],
+          actionLabel: owned ? "Already Equipped" : `Confirm: Outfit (${spec.price}g)`,
+          actionDisabled: working || owned || cantAfford,
+          onAction: () =>
+            void runAction(
+              "/api/harbor/tavern/buy-boarding-gear",
+              { gearId: gId },
+              `Outfitted boarding company with ${spec.name}.`,
+            ),
+        };
+      }
       if (selectedTavernKey === "marines") {
         const full = profile.marines >= MARINE_BUNDLE.maxMarines;
         const cantAfford = profile.gold < MARINE_BUNDLE.price;
@@ -785,7 +1009,7 @@ export function HarborPortal({
             ),
         };
       }
-      const spec = CREW_CATALOG[selectedTavernKey];
+      const spec = CREW_CATALOG[selectedTavernKey as CrewSpecialistId];
       const hired = profile.crew.includes(spec.id);
       const cantAfford = !hired && profile.gold < spec.price;
       return {
@@ -1031,7 +1255,7 @@ export function HarborPortal({
   const inspector = buildInspector();
   const visibleCannons =
     foundryFilter === "all" || foundryFilter === "cannons"
-      ? (Object.keys(CANNON_CATALOG) as CannonId[])
+      ? CANNON_IDS
       : [];
   const visibleAmmo = LIMITED_AMMO_ORDER.filter(id => {
     const kind = AMMO_CATALOG[id].kind;
@@ -1040,6 +1264,8 @@ export function HarborPortal({
     if (foundryFilter === "harpoons") return kind === "harpoon";
     return false;
   });
+  const visibleActionItems =
+    foundryFilter === "all" || foundryFilter === "actions" ? ACTION_ITEM_IDS : [];
   const showSalvageKey = exchangeFilter === "all" || exchangeFilter === "keys";
   const visibleEquipment = (Object.keys(EQUIPMENT_CATALOG) as EquipmentId[]).filter(id => {
     if (exchangeFilter === "all") return true;
@@ -1258,13 +1484,39 @@ export function HarborPortal({
                       <dd>{stats.maxHp} HP</dd>
                     </div>
                     <div>
+                      <dt>Shield (VP)</dt>
+                      <dd id="overview-vp">
+                        {stats.maxVp > 0 ? `${stats.maxVp} VP (+${stats.vpRegenPerSecond}/s)` : "None"}
+                      </dd>
+                    </div>
+                    <div>
                       <dt>Top speed</dt>
                       <dd>{stats.speed} u/s</dd>
+                    </div>
+                    <div>
+                      <dt>Crit · Mitigation</dt>
+                      <dd>
+                        {Math.round(stats.critChancePct * 100)}% ·{" "}
+                        {Math.round(stats.damageReductionPct * 100)}%
+                      </dd>
                     </div>
                     <div>
                       <dt>Broadside · Harpoon</dt>
                       <dd>
                         {stats.cannonDamage} · {stats.harpoonDamage} dmg
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Boarding Atk / Def</dt>
+                      <dd>
+                        {stats.boardingAttack} / {stats.boardingDefense}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Castles · Gems</dt>
+                      <dd>
+                        {Object.keys(profile.castles).length}/4 ·{" "}
+                        {Object.keys(profile.equippedGems).length}/5
                       </dd>
                     </div>
                     <div>
@@ -1347,105 +1599,358 @@ export function HarborPortal({
 
           {tab === "shipyard" && (
             <div className="district-column">
-              <div className="equipment-shelf" aria-label="Owned vessels">
-                <span className="shelf-title">Owned Fleet</span>
-                <div className="shelf-row">
-                  {profile.ownedShips.map(id => {
-                    const ship = SHIP_HULLS[id];
-                    if (!ship) return null;
+              <div className="category-filter-row" role="group" aria-label="Shipyard sections">
+                {(
+                  [
+                    ["hulls", "Hulls"],
+                    ["castles", "Castles"],
+                    ["gems", "Ship Gems"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={shipyardView === key}
+                    className={
+                      shipyardView === key ? "filter-pill filter-pill--active" : "filter-pill"
+                    }
+                    onClick={() => setShipyardView(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {shipyardView === "hulls" && (
+                <>
+                  <div className="equipment-shelf" aria-label="Owned vessels">
+                    <span className="shelf-title">Owned Fleet</span>
+                    <div className="shelf-row">
+                      {profile.ownedShips.map(id => {
+                        const ship = SHIP_HULLS[id];
+                        if (!ship) return null;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            className={
+                              selectedShipId === id ? "shelf-chip shelf-chip--active" : "shelf-chip"
+                            }
+                            onClick={() => setSelectedShipId(id)}
+                          >
+                            <img src={SHIP_PREVIEW_ICONS[id]} alt="" />
+                            <span className="shelf-badge">
+                              {profile.activeShipId === id ? "Active" : "Berth"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="catalog-grid">
+                    {(Object.keys(SHIP_HULLS) as ShipHullId[]).map(id => {
+                      const spec = SHIP_HULLS[id];
+                      const owned = profile.ownedShips.includes(id);
+                      const active = profile.activeShipId === id;
+                      const locked = !owned && profile.rank < spec.minRank;
+                      const cantAfford = !owned && profile.gold < spec.price;
+                      const selected = selectedShipId === id;
+                      return (
+                        <article
+                          key={id}
+                          className={
+                            selected ? "catalog-tile catalog-tile--selected" : "catalog-tile"
+                          }
+                          data-ship-id={id}
+                          onClick={() => setSelectedShipId(id)}
+                        >
+                          <div className="catalog-thumb-wrap catalog-thumb-ship">
+                            <img src={SHIP_PREVIEW_ICONS[id]} alt={`${spec.name} 3D hull`} />
+                            <span className="catalog-stock-badge">
+                              {active ? "Active" : owned ? "Owned" : `R${spec.minRank}`}
+                            </span>
+                            <span className="catalog-price-tag">
+                              {owned ? "In Fleet" : `${spec.price}g`}
+                            </span>
+                          </div>
+                          <div className="catalog-tile-body">
+                            <h3>{spec.name}</h3>
+                            <p className="catalog-meta">
+                              {spec.maxHp} HP · {spec.speed} u/s · {spec.cannonSlots} Guns
+                            </p>
+                            {active ? (
+                              <button type="button" disabled>
+                                Active Hull
+                              </button>
+                            ) : owned ? (
+                              <button
+                                type="button"
+                                disabled={working}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedShipId(id);
+                                  void runAction(
+                                    "/api/harbor/shipyard/equip",
+                                    { shipId: id },
+                                    `${spec.name} rigged for sea.`,
+                                  );
+                                }}
+                              >
+                                Equip {spec.name}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={working || locked || cantAfford}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedShipId(id);
+                                  void runAction(
+                                    "/api/harbor/shipyard/buy",
+                                    { shipId: id },
+                                    `Purchased and rigged the ${spec.name}.`,
+                                  );
+                                }}
+                              >
+                                {locked
+                                  ? `Requires Rank ${spec.minRank}`
+                                  : `Buy ${spec.name} (${spec.price}g)`}
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {shipyardView === "castles" && (
+                <div className="castle-sections" id="castles-panel">
+                  {CASTLE_SECTION_ORDER.map(section => {
+                    const secMeta = CASTLE_SECTIONS[section];
+                    const modules = (Object.keys(CASTLE_CATALOG) as CastleModuleId[]).filter(
+                      mid => CASTLE_CATALOG[mid].section === section,
+                    );
+                    const installed = profile.castles[section];
                     return (
-                      <button
-                        key={id}
-                        type="button"
-                        className={
-                          selectedShipId === id ? "shelf-chip shelf-chip--active" : "shelf-chip"
-                        }
-                        onClick={() => setSelectedShipId(id)}
-                      >
-                        <img src={SHIP_PREVIEW_ICONS[id]} alt="" />
-                        <span className="shelf-badge">
-                          {profile.activeShipId === id ? "Active" : "Berth"}
-                        </span>
-                      </button>
+                      <section key={section} className="harbor-card">
+                        <h3>{secMeta.name}</h3>
+                        <p className="catalog-meta">
+                          {installed
+                            ? `Active: ${CASTLE_CATALOG[installed.moduleId].name} Lv.${installed.level}`
+                            : "No module installed"}
+                        </p>
+                        <div className="catalog-grid">
+                          {modules.map(mid => {
+                            const mod = CASTLE_CATALOG[mid];
+                            const curLv =
+                              installed && installed.moduleId === mid ? installed.level : 0;
+                            const nextLv = curLv + 1;
+                            const maxed = curLv >= mod.maxLevel;
+                            const rawCost = castleUpgradeCost(
+                              section,
+                              Math.min(mod.maxLevel, nextLv),
+                            );
+                            const priceText =
+                              rawCost.doubloons > 0 ? `${rawCost.doubloons} Db` : `${rawCost.gold}g`;
+                            const cantAfford =
+                              !maxed &&
+                              (rawCost.doubloons > 0
+                                ? profile.doubloons < rawCost.doubloons
+                                : profile.gold < rawCost.gold);
+                            return (
+                              <article
+                                key={mid}
+                                className={
+                                  selectedCastleModuleId === mid
+                                    ? "catalog-tile catalog-tile--selected"
+                                    : "catalog-tile"
+                                }
+                                data-castle-module={mid}
+                                onClick={() => setSelectedCastleModuleId(mid)}
+                              >
+                                <div className="catalog-thumb-wrap">
+                                  <img src={CASTLE_ICON} alt={mod.name} />
+                                  <span className="catalog-stock-badge">
+                                    Lv.{curLv}/{mod.maxLevel}
+                                  </span>
+                                  <span
+                                    className={
+                                      rawCost.doubloons > 0
+                                        ? "catalog-price-tag price-db"
+                                        : "catalog-price-tag"
+                                    }
+                                  >
+                                    {maxed ? "Max" : priceText}
+                                  </span>
+                                </div>
+                                <div className="catalog-tile-body">
+                                  <h4>{mod.name}</h4>
+                                  <p className="catalog-meta">{mod.bonusPerLevelText}</p>
+                                  <button
+                                    type="button"
+                                    disabled={working || maxed || cantAfford}
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      setSelectedCastleModuleId(mid);
+                                      void runAction(
+                                        "/api/harbor/shipyard/upgrade-castle",
+                                        { section, moduleId: mid },
+                                        `${secMeta.name}: ${mod.name} Lv.${nextLv}.`,
+                                      );
+                                    }}
+                                  >
+                                    {maxed
+                                      ? "Max Level"
+                                      : curLv > 0
+                                        ? `Upgrade Lv.${nextLv} (${priceText})`
+                                        : `Build ${mod.name} (${priceText})`}
+                                  </button>
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      </section>
                     );
                   })}
                 </div>
-              </div>
-              <div className="catalog-grid">
-                {(Object.keys(SHIP_HULLS) as ShipHullId[]).map(id => {
-                  const spec = SHIP_HULLS[id];
-                  const owned = profile.ownedShips.includes(id);
-                  const active = profile.activeShipId === id;
-                  const locked = !owned && profile.rank < spec.minRank;
-                  const cantAfford = !owned && profile.gold < spec.price;
-                  const selected = selectedShipId === id;
-                  return (
-                    <article
-                      key={id}
-                      className={
-                        selected ? "catalog-tile catalog-tile--selected" : "catalog-tile"
-                      }
-                      data-ship-id={id}
-                      onClick={() => setSelectedShipId(id)}
-                    >
-                      <div className="catalog-thumb-wrap catalog-thumb-ship">
-                        <img src={SHIP_PREVIEW_ICONS[id]} alt={`${spec.name} 3D hull`} />
-                        <span className="catalog-stock-badge">
-                          {active ? "Active" : owned ? "Owned" : `R${spec.minRank}`}
-                        </span>
-                        <span className="catalog-price-tag">
-                          {owned ? "In Fleet" : `${spec.price}g`}
-                        </span>
-                      </div>
-                      <div className="catalog-tile-body">
-                        <h3>{spec.name}</h3>
-                        <p className="catalog-meta">
-                          {spec.maxHp} HP · {spec.speed} u/s · {spec.cannonSlots} Guns
-                        </p>
-                        {active ? (
-                          <button type="button" disabled>
-                            Active Hull
-                          </button>
-                        ) : owned ? (
+              )}
+
+              {shipyardView === "gems" && (
+                <div className="district-column" id="gems-panel">
+                  <div className="equipment-shelf" aria-label="Ship gem slots">
+                    <span className="shelf-title">5-Slot Gems</span>
+                    <div className="shelf-row">
+                      {GEM_SLOTS.map(slot => {
+                        const gid = profile.equippedGems[slot.id];
+                        return (
                           <button
+                            key={slot.id}
                             type="button"
-                            disabled={working}
-                            onClick={e => {
-                              e.stopPropagation();
-                              setSelectedShipId(id);
-                              void runAction(
-                                "/api/harbor/shipyard/equip",
-                                { shipId: id },
-                                `${spec.name} rigged for sea.`,
-                              );
+                            className={
+                              selectedGemSlot === slot.id
+                                ? "shelf-chip shelf-chip--active"
+                                : "shelf-chip"
+                            }
+                            title={`${slot.label}: ${gid ? GEM_CATALOG[gid].name : "Empty"}`}
+                            onClick={() => {
+                              setSelectedGemSlot(slot.id);
+                              if (gid) setSelectedGemId(gid);
                             }}
                           >
-                            Equip {spec.name}
+                            <img src={GEM_ICON} alt="" />
+                            <span className="shelf-badge">
+                              {gid ? GEM_CATALOG[gid].statType.slice(0, 5) : slot.label}
+                            </span>
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={working || locked || cantAfford}
-                            onClick={e => {
-                              e.stopPropagation();
-                              setSelectedShipId(id);
-                              void runAction(
-                                "/api/harbor/shipyard/buy",
-                                { shipId: id },
-                                `Purchased and rigged the ${spec.name}.`,
-                              );
-                            }}
-                          >
-                            {locked
-                              ? `Requires Rank ${spec.minRank}`
-                              : `Buy ${spec.name} (${spec.price}g)`}
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="catalog-grid">
+                    {(Object.keys(GEM_CATALOG) as GemId[]).map(gid => {
+                      const gem = GEM_CATALOG[gid];
+                      const owned = profile.ownedGems.includes(gid);
+                      const slottedIn = (
+                        Object.entries(profile.equippedGems) as Array<[GemSlotId, GemId | undefined]>
+                      ).find(([, equipped]) => equipped === gid)?.[0];
+                      const usesDb = Boolean(gem.doubloonPrice && gem.doubloonPrice > 0);
+                      const priceText = usesDb ? `${gem.doubloonPrice} Db` : `${gem.price}g`;
+                      const cantAfford =
+                        !owned &&
+                        (usesDb
+                          ? profile.doubloons < (gem.doubloonPrice ?? 0)
+                          : profile.gold < gem.price);
+                      const targetSlot =
+                        GEM_SLOTS.find(s => s.id === selectedGemSlot && s.category === gem.category)
+                          ?.id ??
+                        GEM_SLOTS.find(s => s.category === gem.category && !profile.equippedGems[s.id])
+                          ?.id ??
+                        GEM_SLOTS.find(s => s.category === gem.category)!.id;
+                      return (
+                        <article
+                          key={gid}
+                          className={
+                            selectedGemId === gid
+                              ? "catalog-tile catalog-tile--selected"
+                              : "catalog-tile"
+                          }
+                          data-gem-id={gid}
+                          onClick={() => {
+                            setSelectedGemId(gid);
+                            setSelectedGemSlot(targetSlot);
+                          }}
+                        >
+                          <div className="catalog-thumb-wrap">
+                            <img src={GEM_ICON} alt={gem.name} />
+                            <span className="catalog-stock-badge">
+                              {slottedIn ? "Fitted" : owned ? "Owned" : gem.category}
+                            </span>
+                            <span
+                              className={usesDb ? "catalog-price-tag price-db" : "catalog-price-tag"}
+                            >
+                              {owned ? gem.category : priceText}
+                            </span>
+                          </div>
+                          <div className="catalog-tile-body">
+                            <h3>{gem.name}</h3>
+                            <p className="catalog-meta">{gem.bonusText}</p>
+                            {!owned ? (
+                              <button
+                                type="button"
+                                disabled={working || cantAfford}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedGemId(gid);
+                                  void runAction(
+                                    "/api/harbor/shipyard/buy-gem",
+                                    { gemId: gid },
+                                    `Cut and vaulted ${gem.name}.`,
+                                  );
+                                }}
+                              >
+                                Buy {gem.name} ({priceText})
+                              </button>
+                            ) : slottedIn ? (
+                              <button
+                                type="button"
+                                disabled={working}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  void runAction(
+                                    "/api/harbor/shipyard/equip-gem",
+                                    { slot: slottedIn, gemId: null },
+                                    `Removed ${gem.name}.`,
+                                  );
+                                }}
+                              >
+                                Unequip {gem.name}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={working}
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  void runAction(
+                                    "/api/harbor/shipyard/equip-gem",
+                                    { slot: targetSlot, gemId: gid },
+                                    `Slotted ${gem.name}.`,
+                                  );
+                                }}
+                              >
+                                Slot {gem.name}
+                              </button>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1492,6 +1997,7 @@ export function HarborPortal({
                     ["cannons", "Cannons"],
                     ["ammo", "Ammunition"],
                     ["harpoons", "Harpoons"],
+                    ["actions", "Action Items"],
                   ] as const
                 ).map(([key, label]) => (
                   <button
@@ -1513,9 +2019,10 @@ export function HarborPortal({
                   const spec = CANNON_CATALOG[id];
                   const ownedCount = profile.cannons[id] ?? 0;
                   const slotsFull = totalCannons >= stats.cannonSlots;
-                  const hasWeakerCannon = (Object.keys(CANNON_CATALOG) as CannonId[]).some(
+                  const hasWeakerCannon = CANNON_IDS.some(
                     otherId =>
-                      CANNON_CATALOG[otherId].damagePerCannon < spec.damagePerCannon &&
+                      (CANNON_CATALOG[otherId].damagePerCannon < spec.damagePerCannon ||
+                        (spec.specialty && otherId === "iron_six_pounder")) &&
                       (profile.cannons[otherId] ?? 0) > 0,
                   );
                   const canUpgradeSlot = slotsFull && hasWeakerCannon;
@@ -1576,7 +2083,11 @@ export function HarborPortal({
                 {visibleAmmo.map(id => {
                   const spec = AMMO_CATALOG[id];
                   const count = profile.ammo[id] ?? 0;
-                  const cantAfford = profile.gold < spec.price;
+                  const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+                  const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
+                  const cantAfford = usesDb
+                    ? profile.doubloons < (spec.doubloonPrice ?? 0)
+                    : profile.gold < spec.price;
                   return (
                     <article
                       key={id}
@@ -1590,14 +2101,17 @@ export function HarborPortal({
                       <div className="catalog-thumb-wrap">
                         <img src={AMMO_ICONS[id]} alt={spec.name} />
                         <span className="catalog-stock-badge">{count}</span>
-                        <span className="catalog-price-tag">
-                          {spec.price}g / {spec.bundleSize}
+                        <span className={usesDb ? "catalog-price-tag price-db" : "catalog-price-tag"}>
+                          {priceText} / {spec.bundleSize}
                         </span>
                       </div>
                       <div className="catalog-tile-body">
                         <h3>{spec.name}</h3>
                         <p className="catalog-meta">
-                          {Math.round(spec.damageMultiplier * 100)}% dmg · +{spec.bundleSize} crate
+                          {spec.isRepairAmmo
+                            ? `+${spec.baseHeal ?? 22} heal`
+                            : `${Math.round(spec.damageMultiplier * 100)}% dmg`}{" "}
+                          · +{spec.bundleSize} crate
                         </p>
                         <button
                           type="button"
@@ -1612,7 +2126,58 @@ export function HarborPortal({
                             );
                           }}
                         >
-                          Buy {spec.name} ({spec.price}g)
+                          Buy {spec.name} ({priceText})
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+
+                {visibleActionItems.map(id => {
+                  const spec = ACTION_ITEM_CATALOG[id];
+                  const count = profile.actionItems[id] ?? 0;
+                  const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
+                  const priceText = usesDb ? `${spec.doubloonPrice} Db` : `${spec.price}g`;
+                  const cantAfford = usesDb
+                    ? profile.doubloons < (spec.doubloonPrice ?? 0)
+                    : profile.gold < Math.round(spec.price * 0.9);
+                  return (
+                    <article
+                      key={id}
+                      className={
+                        selectedFoundryKey === id
+                          ? "catalog-tile catalog-tile--selected"
+                          : "catalog-tile"
+                      }
+                      data-action-item-id={id}
+                      onClick={() => setSelectedFoundryKey(id)}
+                    >
+                      <div className="catalog-thumb-wrap">
+                        <img src={ACTION_ITEM_ICONS[id]} alt={spec.name} />
+                        <span className="catalog-stock-badge">{count}</span>
+                        <span className={usesDb ? "catalog-price-tag price-db" : "catalog-price-tag"}>
+                          {priceText} / {spec.bundleSize}
+                        </span>
+                      </div>
+                      <div className="catalog-tile-body">
+                        <h3>{spec.name}</h3>
+                        <p className="catalog-meta">
+                          {Math.round(spec.cooldownMs / 1000)}s cd · +{spec.bundleSize} uses
+                        </p>
+                        <button
+                          type="button"
+                          disabled={working || cantAfford}
+                          onClick={e => {
+                            e.stopPropagation();
+                            setSelectedFoundryKey(id);
+                            void runAction(
+                              "/api/harbor/foundry/buy-action-item",
+                              { itemId: id },
+                              `Stocked ${spec.bundleSize}x ${spec.name}.`,
+                            );
+                          }}
+                        >
+                          Buy {spec.shortLabel} ({priceText})
                         </button>
                       </div>
                     </article>
@@ -1718,6 +2283,60 @@ export function HarborPortal({
                           }}
                         >
                           Hire {spec.name} ({spec.price}g)
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+
+              {BOARDING_GEAR_IDS.map(gId => {
+                const spec = BOARDING_GEAR_CATALOG[gId];
+                const owned = profile.boardingGear.includes(gId);
+                const cantAfford = !owned && profile.gold < spec.price;
+                return (
+                  <article
+                    key={gId}
+                    className={
+                      selectedTavernKey === gId
+                        ? "catalog-tile catalog-tile--selected"
+                        : "catalog-tile"
+                    }
+                    data-boarding-gear-id={gId}
+                    onClick={() => setSelectedTavernKey(gId)}
+                  >
+                    <div className="catalog-thumb-wrap">
+                      <img src={BOARDING_GEAR_ICONS[gId]} alt={spec.name} />
+                      <span className="catalog-stock-badge">{owned ? "Owned" : "Gear"}</span>
+                      <span className="catalog-price-tag">
+                        {owned ? "Equipped" : `${spec.price}g`}
+                      </span>
+                    </div>
+                    <div className="catalog-tile-body">
+                      <h3>{spec.name}</h3>
+                      <p className="catalog-meta">
+                        {spec.atkPerMarine > 0 ? `+${spec.atkPerMarine} atk/mar` : ""}
+                        {spec.defPerMarine > 0 ? `+${spec.defPerMarine} def/mar` : ""}
+                      </p>
+                      {owned ? (
+                        <button type="button" disabled>
+                          Equipped
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={working || cantAfford}
+                          onClick={e => {
+                            e.stopPropagation();
+                            setSelectedTavernKey(gId);
+                            void runAction(
+                              "/api/harbor/tavern/buy-boarding-gear",
+                              { gearId: gId },
+                              `Outfitted boarding company with ${spec.name}.`,
+                            );
+                          }}
+                        >
+                          Buy {spec.name} ({spec.price}g)
                         </button>
                       )}
                     </div>
@@ -2190,17 +2809,64 @@ export function HarborPortal({
                   {territories.length === 0 ? (
                     <li>No contested beacons registered.</li>
                   ) : (
-                    territories.map(t => (
-                      <li key={t.id}>
-                        <strong>{t.name}</strong>
-                        <span>
-                          Sector {MAPS[t.mapId]?.code ?? t.mapId} ·{" "}
-                          {t.ownerGuildTag
-                            ? `Held by [${t.ownerGuildTag}] ${t.ownerGuildName}`
-                            : "Unclaimed"}
-                        </span>
-                      </li>
-                    ))
+                    territories.map(t => {
+                      const ownsTerritory = Boolean(myGuild && t.ownerGuildId === myGuild.id);
+                      const isLeader = Boolean(
+                        myGuild && myGuild.leaderAccountId === profile.accountId,
+                      );
+                      return (
+                        <li key={t.id} className="territory-item">
+                          <strong>{t.name}</strong>
+                          <span>
+                            Sector {MAPS[t.mapId]?.code ?? t.mapId} ·{" "}
+                            {t.ownerGuildTag
+                              ? `Held by [${t.ownerGuildTag}] ${t.ownerGuildName}`
+                              : "Unclaimed"}
+                          </span>
+                          {ownsTerritory && (
+                            <div className="tower-slots-panel">
+                              {Array.from({ length: ISLAND_TOWER_SLOTS }).map((_, slotIdx) => {
+                                const built = (t.towers ?? []).find(tw => tw.slot === slotIdx);
+                                return (
+                                  <div key={slotIdx} className="tower-slot-row">
+                                    <img src={TOWER_ICON} alt="" width={28} height={28} />
+                                    <span className="tower-slot-label">
+                                      Slot {slotIdx + 1}:{" "}
+                                      {built
+                                        ? `${ISLAND_TOWER_TYPES[built.towerType].name} (${built.hp}/${built.maxHp} HP)`
+                                        : "Empty"}
+                                    </span>
+                                    {isLeader && (
+                                      <div className="tower-build-btns">
+                                        {(["defensive", "balanced", "offensive"] as IslandTowerType[]).map(
+                                          tType => (
+                                            <button
+                                              key={tType}
+                                              type="button"
+                                              className="btn-tower-sm"
+                                              disabled={
+                                                working ||
+                                                (myGuild?.treasuryGold ?? 0) <
+                                                  ISLAND_TOWER_TYPES[tType].cost
+                                              }
+                                              onClick={() =>
+                                                void submitBuildTower(t.id, slotIdx, tType)
+                                              }
+                                            >
+                                              {tType} ({ISLAND_TOWER_TYPES[tType].cost}g)
+                                            </button>
+                                          ),
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })
                   )}
                 </ul>
                 <h3>Active Battalions</h3>

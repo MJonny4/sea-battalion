@@ -1,7 +1,7 @@
 import type { IslandObstacle, Point } from "./index.js";
 import type { MapId } from "./maps.js";
 
-export type TargetKind = "ship" | "npc" | "monster";
+export type TargetKind = "ship" | "npc" | "monster" | "tower";
 export type CombatMode = "none" | "cannon" | "harpoon";
 export type HullDamageStage = "normal" | "damaged" | "demasted";
 
@@ -34,7 +34,9 @@ export type NpcArchetypeId =
   | "admiralty_patrol"
   | "renegade_commodore"
   | "ironclad_escort"
-  | "ashen_adelheid";
+  | "ashen_adelheid"
+  | "admiral_haven"
+  | "admiral_ironwake";
 export type MonsterArchetypeId =
   | "kelp_stalker"
   | "tideback_maw"
@@ -44,6 +46,7 @@ export type MonsterArchetypeId =
 export const COMBAT = {
   cannonRange: 250,
   cannonReloadMs: 1800,
+  minCannonReloadMs: 1500,
   harpoonRange: 230,
   harpoonReloadMs: 1600,
   baseMaxHp: 120,
@@ -212,6 +215,40 @@ export const NPC_ARCHETYPES: Record<NpcArchetypeId, NpcArchetype> = {
     aggressive: true,
     isEventBoss: true,
   },
+  admiral_haven: {
+    id: "admiral_haven",
+    name: "Captain Vane's Galleon",
+    assetId: "ship_frigate",
+    tier: 3,
+    maxHp: 240,
+    speed: 114,
+    damage: 20,
+    range: 250,
+    reloadMs: 1900,
+    aggroRadius: 240,
+    leashRadius: 480,
+    goldReward: 180,
+    xpReward: 130,
+    aggressive: true,
+    isEventBoss: true,
+  },
+  admiral_ironwake: {
+    id: "admiral_ironwake",
+    name: "Dread Admiral Kael",
+    assetId: "boss_adelheid",
+    tier: 3,
+    maxHp: 440,
+    speed: 112,
+    damage: 29,
+    range: 260,
+    reloadMs: 1850,
+    aggroRadius: 260,
+    leashRadius: 520,
+    goldReward: 340,
+    xpReward: 240,
+    aggressive: true,
+    isEventBoss: true,
+  },
 };
 
 export interface MonsterArchetype {
@@ -294,7 +331,7 @@ export interface ParsedTargetId {
   entityId: string;
 }
 
-const TARGET_ID_PATTERN = /^(ship|npc|monster):([A-Za-z0-9_-]{1,48})$/;
+const TARGET_ID_PATTERN = /^(ship|npc|monster|tower):([A-Za-z0-9_-]{1,48})$/;
 const PORTAL_ID_PATTERN = /^[A-Za-z0-9_-]{3,48}$/;
 
 export function formatTargetId(kind: TargetKind, entityId: string): string {
@@ -394,7 +431,7 @@ export function canAttackTarget(
   if (targetKind === "monster" && mode !== "harpoon") {
     return { ok: false, reason: "WRONG_WEAPON" };
   }
-  if ((targetKind === "ship" || targetKind === "npc") && mode !== "cannon") {
+  if ((targetKind === "ship" || targetKind === "npc" || targetKind === "tower") && mode !== "cannon") {
     return { ok: false, reason: "WRONG_WEAPON" };
   }
   if (isPointInSafeHarbor(attackerPos, islands) || isPointInSafeHarbor(targetPos, islands)) {
@@ -422,7 +459,7 @@ export function canBoardTarget(
   pvpAllowed: boolean,
   weakenedForBoarding = false,
 ): { ok: true; distance: number } | { ok: false; reason: BoardBlockReason } {
-  if (targetKind === "monster") {
+  if (targetKind === "monster" || targetKind === "tower") {
     return { ok: false, reason: "WRONG_TARGET" };
   }
   if (isPointInSafeHarbor(attackerPos, islands) || isPointInSafeHarbor(targetPos, islands)) {
@@ -482,8 +519,21 @@ export type CombatEvent =
       toX: number;
       toY: number;
       damage: number;
+      vpDamage?: number;
+      crit?: boolean;
+      healed?: number;
       sunk: boolean;
       targetId: string;
+    }
+  | {
+      type: "action";
+      itemId: string;
+      sessionId: string;
+      x: number;
+      y: number;
+      targetX?: number;
+      targetY?: number;
+      value?: number;
     }
   | {
       type: "board";

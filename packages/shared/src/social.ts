@@ -27,6 +27,68 @@ export const GUILD_DOCTRINE_TIERS = [
   { level: 3, cost: 1000, label: "Fleet Doctrine III", bonusText: "+15% speed & +15% repair" },
 ] as const;
 
+export type IslandTowerType = "defensive" | "balanced" | "offensive";
+
+export interface IslandTowerSpec {
+  type: IslandTowerType;
+  name: string;
+  cost: number;
+  maxHp: number;
+  damage: number;
+  range: number;
+  reloadMs: number;
+  description: string;
+}
+
+export const ISLAND_TOWER_SLOTS = 3;
+
+export const ISLAND_TOWER_OFFSETS: readonly { x: number; y: number }[] = [
+  { x: -68, y: -46 },
+  { x: 68, y: -46 },
+  { x: 0, y: 72 },
+] as const;
+
+export const ISLAND_TOWER_TYPES: Record<IslandTowerType, IslandTowerSpec> = {
+  defensive: {
+    type: "defensive",
+    name: "Defensive Bastion Tower",
+    cost: 150,
+    maxHp: 420,
+    damage: 16,
+    range: 240,
+    reloadMs: 2200,
+    description: "Thick masonry bastion built to endure prolonged sieges.",
+  },
+  balanced: {
+    type: "balanced",
+    name: "Balanced Watchtower",
+    cost: 150,
+    maxHp: 280,
+    damage: 24,
+    range: 265,
+    reloadMs: 1950,
+    description: "All-round coastal battery balancing durability and firepower.",
+  },
+  offensive: {
+    type: "offensive",
+    name: "Offensive Mortar Tower",
+    cost: 180,
+    maxHp: 190,
+    damage: 34,
+    range: 290,
+    reloadMs: 1750,
+    description: "Long-range mortar turret punishing raiding ships.",
+  },
+};
+
+export interface TerritoryTowerInfo {
+  territoryId: string;
+  slot: number;
+  towerType: IslandTowerType;
+  hp: number;
+  maxHp: number;
+}
+
 export type ChatChannel = "sector" | "global";
 
 export interface ChatMessage {
@@ -108,6 +170,7 @@ export interface TerritoryInfo {
   ownerGuildTag: string | null;
   ownerGuildName: string | null;
   capturedAt: number | null;
+  towers: TerritoryTowerInfo[];
 }
 
 export interface LeaderboardCaptain {

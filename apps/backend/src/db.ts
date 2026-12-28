@@ -4,13 +4,23 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ACHIEVEMENT_CATALOG,
+  ACTION_ITEM_CATALOG,
+  ACTION_ITEM_IDS,
   AMMO_CATALOG,
   AUCTION,
   AUCTION_LOT_SPECS,
+  BOARDING_GEAR_CATALOG,
   CANNON_CATALOG,
+  CANNON_IDS,
+  CASTLE_CATALOG,
+  CASTLE_SECTIONS,
   CREW_CATALOG,
   EQUIPMENT_CATALOG,
+  GEM_CATALOG,
   GUILD_DOCTRINE_TIERS,
+  ISLAND_TOWER_SLOTS,
+  ISLAND_TOWER_TYPES,
+  LIMITED_AMMO_IDS,
   MARINE_BUNDLE,
   QUEST_CATALOG,
   RANKS,
@@ -20,26 +30,43 @@ import {
   STARTER_EQUIPMENT,
   STARTER_OWNED_EQUIPMENT,
   captainName,
+  castleUpgradeCost,
+  computeShipStats,
+  emptyActionItems,
+  emptyCannons,
+  emptyLimitedAmmo,
   evaluateAchievements,
   isQuestComplete,
   isValidMapId,
+  slotCategoryFor,
   validateAuctionBid,
+  validateCastleUpgrade,
+  validateGemEquip,
   validateGuildCreate,
   validateGuildDonate,
   validatePassword,
   validatePrivateMessage,
+  validateTowerBuild,
   validateUsername,
   type AchievementId,
+  type ActionItemId,
   type AuctionLotView,
+  type BoardingGearId,
   type CannonId,
   type CaptainProfile,
+  type CastleSectionId,
   type ChatMessage,
   type CrewSpecialistId,
   type EquipmentId,
+  type EquippedCastles,
   type EquippedGear,
+  type EquippedGems,
+  type GemId,
+  type GemSlotId,
   type GuildInfo,
   type GuildListItem,
   type GuildMemberSummary,
+  type IslandTowerType,
   type LeaderboardCaptain,
   type LeaderboardGuild,
   type LeaderboardSnapshot,
@@ -52,6 +79,7 @@ import {
   type QuestProgress,
   type ShipHullId,
   type TerritoryInfo,
+  type TerritoryTowerInfo,
 } from "@seebataillon/shared";
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -99,6 +127,11 @@ interface CaptainRow {
   bosses_sunk: number;
   visited_maps_json: string;
   claimed_achievements_json: string;
+  action_items_json: string;
+  boarding_gear_json: string;
+  castles_json: string;
+  owned_gems_json: string;
+  equipped_gems_json: string;
   guild_id: string | null;
   guild_tag: string | null;
   guild_name: string | null;
@@ -114,6 +147,7 @@ export interface VoyageSnapshot {
   kills: number;
   currentMapId?: MapId;
   ammo: Partial<Record<LimitedAmmoId, number>>;
+  actionItems?: Partial<Record<ActionItemId, number>>;
   salvageKeys?: number;
   lockboxesOpened?: number;
   bossesSunk?: number;
@@ -142,18 +176,53 @@ function parseJson<T>(raw: string | null, fallback: T): T {
 
 function rowToProfile(row: CaptainRow): CaptainProfile {
   const owned = parseJson<ShipHullId[]>(row.owned_ships_json, ["ship_cutter"]);
-  const cannons = parseJson<Partial<Record<CannonId, number>>>(row.cannons_json, {
-    iron_six_pounder: 4,
-    brass_twelve_pounder: 0,
-    admiralty_eighteen_pounder: 0,
-  });
-  const ammo = parseJson<Partial<Record<LimitedAmmoId, number>>>(row.ammo_json, {
-    chain_shot: 0,
-    grapeshot: 0,
-    incendiary_shot: 0,
-    ap_shot: 0,
-    barbed_harpoon: 0,
-  });
+  const rawCannons = parseJson<Partial<Record<CannonId, number>>>(
+    row.cannons_json,
+    emptyCannons(4),
+  );
+  const cannons = emptyCannons(0);
+  for (const cid of CANNON_IDS) {
+    cannons[cid] = Math.max(0, Number(rawCannons[cid] ?? 0));
+  }
+  const rawAmmo = parseJson<Partial<Record<LimitedAmmoId, number>>>(
+    row.ammo_json,
+    emptyLimitedAmmo(),
+  );
+  const ammo = emptyLimitedAmmo();
+  for (const aid of LIMITED_AMMO_IDS) {
+    ammo[aid] = Math.max(0, Number(rawAmmo[aid] ?? 0));
+  }
+  const rawAction = parseJson<Partial<Record<ActionItemId, number>>>(
+    row.action_items_json,
+    emptyActionItems(),
+  );
+  const actionItems = emptyActionItems();
+  for (const iid of ACTION_ITEM_IDS) {
+    actionItems[iid] = Math.max(0, Number(rawAction[iid] ?? 0));
+  }
+  const boardingRaw = parseJson<BoardingGearId[]>(row.boarding_gear_json, []);
+  const boardingGear = boardingRaw.filter((g): g is BoardingGearId => g in BOARDING_GEAR_CATALOG);
+  const castlesRaw = parseJson<EquippedCastles>(row.castles_json, {});
+  const castles: EquippedCastles = {};
+  for (const sec of ["forecastle", "topcastle", "aftcastle", "wardhouse"] as CastleSectionId[]) {
+    const entry = castlesRaw[sec];
+    if (entry && entry.moduleId in CASTLE_CATALOG && CASTLE_CATALOG[entry.moduleId].section === sec) {
+      castles[sec] = {
+        moduleId: entry.moduleId,
+        level: Math.max(1, Math.min(3, Math.floor(entry.level))),
+      };
+    }
+  }
+  const ownedGemsRaw = parseJson<GemId[]>(row.owned_gems_json, []);
+  const ownedGems = ownedGemsRaw.filter((g): g is GemId => g in GEM_CATALOG);
+  const equippedGemsRaw = parseJson<EquippedGems>(row.equipped_gems_json, {});
+  const equippedGems: EquippedGems = {};
+  for (const slot of ["offense_1", "offense_2", "defense_1", "defense_2", "special"] as GemSlotId[]) {
+    const gid = equippedGemsRaw[slot];
+    if (gid && gid in GEM_CATALOG && GEM_CATALOG[gid].category === slotCategoryFor(slot)) {
+      equippedGems[slot] = gid;
+    }
+  }
   const crewRaw = parseJson<CrewSpecialistId[]>(row.crew_json, []);
   const crew = crewRaw.filter((c): c is CrewSpecialistId => c in CREW_CATALOG);
   const ownedEqRaw = parseJson<EquipmentId[]>(row.owned_equipment_json, [
@@ -192,18 +261,8 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     currentMapId,
     ownedShips: owned,
     activeShipId,
-    cannons: {
-      iron_six_pounder: Math.max(0, cannons.iron_six_pounder ?? 0),
-      brass_twelve_pounder: Math.max(0, cannons.brass_twelve_pounder ?? 0),
-      admiralty_eighteen_pounder: Math.max(0, cannons.admiralty_eighteen_pounder ?? 0),
-    },
-    ammo: {
-      chain_shot: Math.max(0, ammo.chain_shot ?? 0),
-      grapeshot: Math.max(0, ammo.grapeshot ?? 0),
-      incendiary_shot: Math.max(0, ammo.incendiary_shot ?? 0),
-      ap_shot: Math.max(0, ammo.ap_shot ?? 0),
-      barbed_harpoon: Math.max(0, ammo.barbed_harpoon ?? 0),
-    },
+    cannons,
+    ammo,
     crew,
     marines: Math.max(0, row.marines ?? 0),
     ownedEquipment,
@@ -220,6 +279,11 @@ function rowToProfile(row: CaptainRow): CaptainProfile {
     bossesSunk: Math.max(0, Number(row.bosses_sunk ?? 0)),
     visitedMaps: [...visitedSet],
     claimedAchievements,
+    actionItems,
+    boardingGear,
+    castles,
+    ownedGems,
+    equippedGems,
   };
 }
 
@@ -403,12 +467,29 @@ export class GameStore {
       ["visited_maps_json", `TEXT NOT NULL DEFAULT '["1-1"]'`],
       ["claimed_achievements_json", "TEXT NOT NULL DEFAULT '[]'"],
       ["doubloons", "INTEGER NOT NULL DEFAULT 0"],
+      ["action_items_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["boarding_gear_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["castles_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["owned_gems_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ["equipped_gems_json", "TEXT NOT NULL DEFAULT '{}'"],
     ];
     for (const [col, def] of migrations) {
       if (!existing.has(col)) {
         this.db.exec(`ALTER TABLE captains ADD COLUMN ${col} ${def};`);
       }
     }
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS territory_towers (
+        territory_id TEXT NOT NULL,
+        slot INTEGER NOT NULL,
+        tower_type TEXT NOT NULL,
+        hp INTEGER NOT NULL,
+        max_hp INTEGER NOT NULL,
+        PRIMARY KEY (territory_id, slot),
+        FOREIGN KEY (territory_id) REFERENCES territories(id) ON DELETE CASCADE
+      );
+    `);
 
     const guildCols = this.db.prepare("PRAGMA table_info(guilds)").all() as Array<{ name: string }>;
     const existingGuild = new Set(guildCols.map(c => c.name));
@@ -569,6 +650,8 @@ export class GameStore {
                 c.active_quest_json, c.completed_quests_json,
                 c.salvage_keys, c.lockboxes_opened, c.bosses_sunk,
                 c.visited_maps_json, c.claimed_achievements_json,
+                c.action_items_json, c.boarding_gear_json,
+                c.castles_json, c.owned_gems_json, c.equipped_gems_json,
                 g.id AS guild_id, g.tag AS guild_tag, g.name AS guild_name,
                 g.perk_level AS guild_perk_level,
                 (SELECT COUNT(*) FROM private_messages pm
@@ -586,16 +669,9 @@ export class GameStore {
   saveVoyageProgress(accountId: string, snapshot: VoyageSnapshot): void {
     if (this.closed) return;
     const nextRank = rankForXp(snapshot.xp, snapshot.rank);
-    const ammoJson = JSON.stringify({
-      chain_shot: Math.max(0, Math.round(snapshot.ammo.chain_shot ?? 0)),
-      grapeshot: Math.max(0, Math.round(snapshot.ammo.grapeshot ?? 0)),
-      incendiary_shot: Math.max(0, Math.round(snapshot.ammo.incendiary_shot ?? 0)),
-      ap_shot: Math.max(0, Math.round(snapshot.ammo.ap_shot ?? 0)),
-      barbed_harpoon: Math.max(0, Math.round(snapshot.ammo.barbed_harpoon ?? 0)),
-    });
     const currentRow = this.db
       .prepare(
-        "SELECT doubloons, salvage_keys, lockboxes_opened, bosses_sunk, visited_maps_json FROM captains WHERE account_id = ?",
+        "SELECT doubloons, salvage_keys, lockboxes_opened, bosses_sunk, visited_maps_json, ammo_json, action_items_json FROM captains WHERE account_id = ?",
       )
       .get(accountId) as
       | {
@@ -604,9 +680,36 @@ export class GameStore {
           lockboxes_opened: number;
           bosses_sunk: number;
           visited_maps_json: string;
+          ammo_json: string;
+          action_items_json: string;
         }
       | undefined;
     if (!currentRow) return;
+    const prevAmmo = parseJson<Partial<Record<LimitedAmmoId, number>>>(
+      currentRow.ammo_json,
+      emptyLimitedAmmo(),
+    );
+    const nextAmmoObj = emptyLimitedAmmo();
+    for (const aid of LIMITED_AMMO_IDS) {
+      const val = snapshot.ammo[aid] !== undefined ? snapshot.ammo[aid] : prevAmmo[aid];
+      nextAmmoObj[aid] = Math.max(0, Math.round(Number(val ?? 0)));
+    }
+    const ammoJson = JSON.stringify(nextAmmoObj);
+
+    const prevAction = parseJson<Partial<Record<ActionItemId, number>>>(
+      currentRow.action_items_json,
+      emptyActionItems(),
+    );
+    const nextActionObj = emptyActionItems();
+    for (const iid of ACTION_ITEM_IDS) {
+      const val =
+        snapshot.actionItems && snapshot.actionItems[iid] !== undefined
+          ? snapshot.actionItems[iid]
+          : prevAction[iid];
+      nextActionObj[iid] = Math.max(0, Math.round(Number(val ?? 0)));
+    }
+    const actionItemsJson = JSON.stringify(nextActionObj);
+
     const nextDoubloons =
       snapshot.doubloons !== undefined
         ? Math.max(0, Math.round(snapshot.doubloons))
@@ -634,7 +737,8 @@ export class GameStore {
       this.db
         .prepare(
           `UPDATE captains
-           SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?, ammo_json = ?,
+           SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?, current_map_id = ?,
+               ammo_json = ?, action_items_json = ?,
                salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
                active_quest_json = ?
            WHERE account_id = ?`,
@@ -647,6 +751,7 @@ export class GameStore {
           Math.max(0, Math.round(snapshot.kills)),
           snapshot.currentMapId,
           ammoJson,
+          actionItemsJson,
           nextKeys,
           nextLockboxes,
           nextBosses,
@@ -659,7 +764,8 @@ export class GameStore {
     this.db
       .prepare(
         `UPDATE captains
-         SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?, ammo_json = ?,
+         SET gold = ?, doubloons = ?, xp = ?, rank = ?, kills = ?,
+             ammo_json = ?, action_items_json = ?,
              salvage_keys = ?, lockboxes_opened = ?, bosses_sunk = ?, visited_maps_json = ?,
              active_quest_json = ?
          WHERE account_id = ?`,
@@ -671,6 +777,7 @@ export class GameStore {
         Math.max(1, nextRank),
         Math.max(0, Math.round(snapshot.kills)),
         ammoJson,
+        actionItemsJson,
         nextKeys,
         nextLockboxes,
         nextBosses,
@@ -749,23 +856,24 @@ export class GameStore {
       const profile = this.getProfile(accountId);
       if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
       const hull = SHIP_HULLS[profile.activeShipId];
-      const totalCannons =
-        (profile.cannons.iron_six_pounder ?? 0) +
-        (profile.cannons.brass_twelve_pounder ?? 0) +
-        (profile.cannons.admiralty_eighteen_pounder ?? 0);
+      const maxSlots = computeShipStats(profile).cannonSlots;
+      const totalCannons = CANNON_IDS.reduce((sum, id) => sum + (profile.cannons[id] ?? 0), 0);
       const nextCannons: Record<CannonId, number> = { ...profile.cannons };
-      if (totalCannons >= hull.cannonSlots) {
-        const replaceOrder: CannonId[] = ["iron_six_pounder", "brass_twelve_pounder"];
-        const weakerId = replaceOrder.find(
+      if (totalCannons >= maxSlots) {
+        const replaceOrder: CannonId[] = ["iron_six_pounder", "rapid_culverin", "brass_twelve_pounder"];
+        let weakerId = replaceOrder.find(
           id =>
             CANNON_CATALOG[id].damagePerCannon < spec.damagePerCannon &&
             (nextCannons[id] ?? 0) > 0,
         );
+        if (!weakerId && spec.specialty && (nextCannons.iron_six_pounder ?? 0) > 0) {
+          weakerId = "iron_six_pounder";
+        }
         if (!weakerId) {
           throw new StoreError(
             400,
             "SLOTS_FULL",
-            `Your ${hull.name} has all ${hull.cannonSlots} cannon slots filled.`,
+            `Your ${hull.name} has all ${maxSlots} cannon slots filled.`,
           );
         }
         nextCannons[weakerId] = Math.max(0, (nextCannons[weakerId] ?? 0) - 1);
@@ -799,30 +907,292 @@ export class GameStore {
   }
 
   buyAmmo(accountId: string, ammoType: unknown): CaptainProfile {
-    if (
-      ammoType !== "chain_shot" &&
-      ammoType !== "grapeshot" &&
-      ammoType !== "incendiary_shot" &&
-      ammoType !== "ap_shot" &&
-      ammoType !== "barbed_harpoon"
-    ) {
+    if (typeof ammoType !== "string" || !(LIMITED_AMMO_IDS as readonly string[]).includes(ammoType)) {
       throw new StoreError(400, "INVALID_AMMO", "Only limited special ammunition can be bought.");
     }
-    const spec = AMMO_CATALOG[ammoType];
+    const id = ammoType as LimitedAmmoId;
+    const spec = AMMO_CATALOG[id];
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const profile = this.getProfile(accountId);
       if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      const nextAmmo: Record<LimitedAmmoId, number> = {
+        ...profile.ammo,
+        [id]: (profile.ammo[id] ?? 0) + spec.bundleSize,
+      };
+      if (spec.doubloonPrice && spec.doubloonPrice > 0) {
+        if (profile.doubloons < spec.doubloonPrice) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Not enough Doubloons for ${spec.name} (${spec.doubloonPrice} Db).`,
+          );
+        }
+        this.db
+          .prepare("UPDATE captains SET doubloons = ?, ammo_json = ? WHERE account_id = ?")
+          .run(profile.doubloons - spec.doubloonPrice, JSON.stringify(nextAmmo), accountId);
+      } else {
+        if (profile.gold < spec.price) {
+          throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name}.`);
+        }
+        this.db
+          .prepare("UPDATE captains SET gold = ?, ammo_json = ? WHERE account_id = ?")
+          .run(profile.gold - spec.price, JSON.stringify(nextAmmo), accountId);
+      }
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  buyActionItem(accountId: string, itemId: unknown): CaptainProfile {
+    if (typeof itemId !== "string" || !(itemId in ACTION_ITEM_CATALOG)) {
+      throw new StoreError(400, "INVALID_ITEM", "Unknown action item.");
+    }
+    const id = itemId as ActionItemId;
+    const spec = ACTION_ITEM_CATALOG[id];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      const nextItems = {
+        ...profile.actionItems,
+        [id]: (profile.actionItems[id] ?? 0) + spec.bundleSize,
+      };
+      if (spec.doubloonPrice && spec.doubloonPrice > 0) {
+        if (profile.doubloons < spec.doubloonPrice) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Not enough Doubloons for ${spec.name} (${spec.doubloonPrice} Db).`,
+          );
+        }
+        this.db
+          .prepare("UPDATE captains SET doubloons = ?, action_items_json = ? WHERE account_id = ?")
+          .run(profile.doubloons - spec.doubloonPrice, JSON.stringify(nextItems), accountId);
+      } else {
+        const discount = profile.guildId && this.doesGuildHoldTerritory(profile.guildId) ? 0.9 : 1;
+        const cost = Math.max(1, Math.round(spec.price * discount));
+        if (profile.gold < cost) {
+          throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name} (${cost}g).`);
+        }
+        this.db
+          .prepare("UPDATE captains SET gold = ?, action_items_json = ? WHERE account_id = ?")
+          .run(profile.gold - cost, JSON.stringify(nextItems), accountId);
+      }
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Stocked ${spec.bundleSize}x ${spec.name}.`,
+      );
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  buyBoardingGear(accountId: string, gearId: unknown): CaptainProfile {
+    if (typeof gearId !== "string" || !(gearId in BOARDING_GEAR_CATALOG)) {
+      throw new StoreError(400, "INVALID_GEAR", "Unknown boarding gear.");
+    }
+    const id = gearId as BoardingGearId;
+    const spec = BOARDING_GEAR_CATALOG[id];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.boardingGear.includes(id)) {
+        throw new StoreError(409, "ALREADY_OWNED", `You already own ${spec.name}.`);
+      }
       if (profile.gold < spec.price) {
         throw new StoreError(400, "INSUFFICIENT_GOLD", `Not enough Gold for ${spec.name}.`);
       }
-      const nextAmmo: Record<LimitedAmmoId, number> = {
-        ...profile.ammo,
-        [ammoType]: (profile.ammo[ammoType] ?? 0) + spec.bundleSize,
-      };
+      const nextGear = [...profile.boardingGear, id];
       this.db
-        .prepare("UPDATE captains SET gold = ?, ammo_json = ? WHERE account_id = ?")
-        .run(profile.gold - spec.price, JSON.stringify(nextAmmo), accountId);
+        .prepare("UPDATE captains SET gold = ?, boarding_gear_json = ? WHERE account_id = ?")
+        .run(profile.gold - spec.price, JSON.stringify(nextGear), accountId);
+      this.insertLogbookRow(accountId, "harbor", `Outfitted crew with ${spec.name} (${spec.price}g).`);
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  upgradeCastle(accountId: string, section: unknown, moduleId: unknown): CaptainProfile {
+    const parsed = validateCastleUpgrade({ section, moduleId });
+    if (!parsed) {
+      throw new StoreError(400, "INVALID_CASTLE", "Invalid castle section or module.");
+    }
+    const mod = CASTLE_CATALOG[parsed.moduleId];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      const existing = profile.castles[parsed.section];
+      const nextLevel =
+        existing && existing.moduleId === parsed.moduleId ? existing.level + 1 : 1;
+      if (nextLevel > mod.maxLevel) {
+        throw new StoreError(400, "MAX_LEVEL", `${mod.name} is already at maximum level ${mod.maxLevel}.`);
+      }
+      const rawCost = castleUpgradeCost(parsed.section, nextLevel);
+      const nextCastles: EquippedCastles = {
+        ...profile.castles,
+        [parsed.section]: { moduleId: parsed.moduleId, level: nextLevel },
+      };
+      if (rawCost.doubloons > 0) {
+        if (profile.doubloons < rawCost.doubloons) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Need ${rawCost.doubloons} Db to upgrade ${mod.name} to Lv.${nextLevel}.`,
+          );
+        }
+        this.db
+          .prepare("UPDATE captains SET doubloons = ?, castles_json = ? WHERE account_id = ?")
+          .run(profile.doubloons - rawCost.doubloons, JSON.stringify(nextCastles), accountId);
+      } else {
+        const discount = profile.guildId && this.doesGuildHoldTerritory(profile.guildId) ? 0.9 : 1;
+        const goldCost = Math.max(1, Math.round(rawCost.gold * discount));
+        if (profile.gold < goldCost) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_GOLD",
+            `Need ${goldCost}g to build ${mod.name} Lv.${nextLevel}.`,
+          );
+        }
+        this.db
+          .prepare("UPDATE captains SET gold = ?, castles_json = ? WHERE account_id = ?")
+          .run(profile.gold - goldCost, JSON.stringify(nextCastles), accountId);
+      }
+      this.insertLogbookRow(
+        accountId,
+        "harbor",
+        `Upgraded ${CASTLE_SECTIONS[parsed.section].name}: ${mod.name} Lv.${nextLevel}.`,
+      );
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  buyGem(accountId: string, gemId: unknown): CaptainProfile {
+    if (typeof gemId !== "string" || !(gemId in GEM_CATALOG)) {
+      throw new StoreError(400, "INVALID_GEM", "Unknown ship gem.");
+    }
+    const id = gemId as GemId;
+    const spec = GEM_CATALOG[id];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (profile.ownedGems.includes(id)) {
+        throw new StoreError(409, "ALREADY_OWNED", `You already own ${spec.name}.`);
+      }
+      const nextOwned = [...profile.ownedGems, id];
+      const nextEquipped: EquippedGems = { ...profile.equippedGems };
+      const equippedStats = new Set(
+        Object.values(nextEquipped)
+          .filter((g): g is GemId => Boolean(g && g in GEM_CATALOG))
+          .map(g => GEM_CATALOG[g].statType),
+      );
+      if (!equippedStats.has(spec.statType)) {
+        const candidates: GemSlotId[] =
+          spec.category === "offense"
+            ? ["offense_1", "offense_2"]
+            : spec.category === "defense"
+              ? ["defense_1", "defense_2"]
+              : ["special"];
+        const openSlot = candidates.find(s => !nextEquipped[s]);
+        if (openSlot) nextEquipped[openSlot] = id;
+      }
+
+      if (spec.doubloonPrice && spec.doubloonPrice > 0) {
+        if (profile.doubloons < spec.doubloonPrice) {
+          throw new StoreError(
+            400,
+            "INSUFFICIENT_DOUBLOONS",
+            `Need ${spec.doubloonPrice} Db for ${spec.name}.`,
+          );
+        }
+        this.db
+          .prepare(
+            "UPDATE captains SET doubloons = ?, owned_gems_json = ?, equipped_gems_json = ? WHERE account_id = ?",
+          )
+          .run(
+            profile.doubloons - spec.doubloonPrice,
+            JSON.stringify(nextOwned),
+            JSON.stringify(nextEquipped),
+            accountId,
+          );
+      } else {
+        if (profile.gold < spec.price) {
+          throw new StoreError(400, "INSUFFICIENT_GOLD", `Need ${spec.price}g for ${spec.name}.`);
+        }
+        this.db
+          .prepare(
+            "UPDATE captains SET gold = ?, owned_gems_json = ?, equipped_gems_json = ? WHERE account_id = ?",
+          )
+          .run(
+            profile.gold - spec.price,
+            JSON.stringify(nextOwned),
+            JSON.stringify(nextEquipped),
+            accountId,
+          );
+      }
+      this.insertLogbookRow(accountId, "harbor", `Cut and vaulted gem: ${spec.name}.`);
+      this.db.exec("COMMIT");
+      return this.getProfile(accountId)!;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  equipGem(accountId: string, slot: unknown, gemId: unknown): CaptainProfile {
+    const parsed = validateGemEquip({ slot, gemId });
+    if (!parsed) {
+      throw new StoreError(400, "INVALID_GEM_SLOT", "Invalid gem slot or mismatched gem category.");
+    }
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      const nextEquipped: EquippedGems = { ...profile.equippedGems };
+      if (parsed.gemId === null) {
+        delete nextEquipped[parsed.slot];
+      } else {
+        if (!profile.ownedGems.includes(parsed.gemId)) {
+          throw new StoreError(403, "NOT_OWNED", "Buy this gem before slotting it.");
+        }
+        const statType = GEM_CATALOG[parsed.gemId].statType;
+        for (const [otherSlot, otherGem] of Object.entries(nextEquipped) as Array<
+          [GemSlotId, GemId | undefined]
+        >) {
+          if (otherSlot === parsed.slot || !otherGem) continue;
+          if (otherGem === parsed.gemId) {
+            throw new StoreError(409, "DUPLICATE_GEM", "That gem is already fitted in another slot.");
+          }
+          if (GEM_CATALOG[otherGem]?.statType === statType) {
+            throw new StoreError(
+              409,
+              "DUPLICATE_STAT",
+              `Cannot equip two gems sharing the same stat (${statType}).`,
+            );
+          }
+        }
+        nextEquipped[parsed.slot] = parsed.gemId;
+      }
+      this.db
+        .prepare("UPDATE captains SET equipped_gems_json = ? WHERE account_id = ?")
+        .run(JSON.stringify(nextEquipped), accountId);
       this.db.exec("COMMIT");
       return this.getProfile(accountId)!;
     } catch (error) {
@@ -1586,6 +1956,112 @@ export class GameStore {
     }
   }
 
+  getTerritoryTowers(territoryId: string): TerritoryTowerInfo[] {
+    const rows = this.db
+      .prepare(
+        "SELECT territory_id, slot, tower_type, hp, max_hp FROM territory_towers WHERE territory_id = ? ORDER BY slot ASC",
+      )
+      .all(territoryId) as Array<{
+      territory_id: string;
+      slot: number;
+      tower_type: string;
+      hp: number;
+      max_hp: number;
+    }>;
+    return rows
+      .filter(r => r.tower_type in ISLAND_TOWER_TYPES && r.slot >= 0 && r.slot < ISLAND_TOWER_SLOTS)
+      .map(r => ({
+        territoryId: r.territory_id,
+        slot: r.slot,
+        towerType: r.tower_type as IslandTowerType,
+        hp: Math.max(0, r.hp),
+        maxHp: Math.max(1, r.max_hp),
+      }));
+  }
+
+  deleteTerritoryTower(territoryId: string, slot: number): void {
+    if (this.closed) return;
+    this.db
+      .prepare("DELETE FROM territory_towers WHERE territory_id = ? AND slot = ?")
+      .run(territoryId, slot);
+  }
+
+  clearTerritoryTowers(territoryId: string): void {
+    if (this.closed) return;
+    this.db.prepare("DELETE FROM territory_towers WHERE territory_id = ?").run(territoryId);
+  }
+
+  buildTerritoryTower(
+    accountId: string,
+    rawPayload: unknown,
+  ): { profile: CaptainProfile; guild: GuildInfo; territories: TerritoryInfo[] } {
+    const parsed = validateTowerBuild(rawPayload);
+    if (!parsed) {
+      throw new StoreError(400, "INVALID_TOWER", "Choose a valid territory, slot (0–2), and tower type.");
+    }
+    const spec = ISLAND_TOWER_TYPES[parsed.towerType];
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const profile = this.getProfile(accountId);
+      if (!profile) throw new StoreError(404, "NOT_FOUND", "Captain profile not found.");
+      if (!profile.guildId) {
+        throw new StoreError(400, "NOT_IN_GUILD", "You must belong to a Battalion.");
+      }
+      const guild = this.getGuildById(profile.guildId);
+      if (!guild) throw new StoreError(404, "NOT_FOUND", "Battalion not found.");
+      if (guild.leaderAccountId !== accountId) {
+        throw new StoreError(
+          403,
+          "LEADER_ONLY",
+          "Only the Battalion Commander can build defense towers.",
+        );
+      }
+      const territory = this.getTerritory(parsed.territoryId);
+      if (!territory) throw new StoreError(404, "NOT_FOUND", "Territory not found.");
+      if (territory.ownerGuildId !== guild.id) {
+        throw new StoreError(
+          403,
+          "NOT_OWNER",
+          "Your Battalion must hold this island before building towers.",
+        );
+      }
+      if (guild.treasuryGold < spec.cost) {
+        throw new StoreError(
+          400,
+          "INSUFFICIENT_TREASURY",
+          `Battalion treasury needs ${spec.cost}g for a ${spec.name}.`,
+        );
+      }
+      this.db
+        .prepare("UPDATE guilds SET treasury_gold = treasury_gold - ? WHERE id = ?")
+        .run(spec.cost, guild.id);
+      this.db
+        .prepare(
+          `INSERT INTO territory_towers (territory_id, slot, tower_type, hp, max_hp)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(territory_id, slot) DO UPDATE SET
+             tower_type = excluded.tower_type,
+             hp = excluded.hp,
+             max_hp = excluded.max_hp`,
+        )
+        .run(parsed.territoryId, parsed.slot, parsed.towerType, spec.maxHp, spec.maxHp);
+      this.insertLogbookRow(
+        accountId,
+        "territory",
+        `Built ${spec.name} (Slot ${parsed.slot + 1}) at ${territory.name} (${spec.cost}g treasury).`,
+      );
+      this.db.exec("COMMIT");
+      return {
+        profile: this.getProfile(accountId)!,
+        guild: this.getGuildById(guild.id)!,
+        territories: this.getTerritories(),
+      };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   getTerritories(): TerritoryInfo[] {
     const rows = this.db
       .prepare("SELECT * FROM territories ORDER BY map_id ASC, name ASC")
@@ -1606,6 +2082,7 @@ export class GameStore {
       ownerGuildTag: r.owner_guild_tag,
       ownerGuildName: r.owner_guild_name,
       capturedAt: r.captured_at,
+      towers: this.getTerritoryTowers(r.id),
     }));
   }
 
@@ -1630,6 +2107,7 @@ export class GameStore {
       ownerGuildTag: r.owner_guild_tag,
       ownerGuildName: r.owner_guild_name,
       capturedAt: r.captured_at,
+      towers: this.getTerritoryTowers(r.id),
     };
   }
 
@@ -1637,11 +2115,11 @@ export class GameStore {
     territoryId: string,
     mapId: MapId,
     name: string,
-    guildId: string,
-    guildTag: string,
-    guildName: string,
+    guildId: string | null,
+    guildTag: string | null,
+    guildName: string | null,
   ): TerritoryInfo {
-    const capturedAt = Date.now();
+    const capturedAt = guildId ? Date.now() : null;
     this.db
       .prepare(
         `INSERT INTO territories (id, map_id, name, owner_guild_id, owner_guild_tag, owner_guild_name, captured_at)
@@ -1661,6 +2139,7 @@ export class GameStore {
       ownerGuildTag: guildTag,
       ownerGuildName: guildName,
       capturedAt,
+      towers: this.getTerritoryTowers(territoryId),
     };
   }
 

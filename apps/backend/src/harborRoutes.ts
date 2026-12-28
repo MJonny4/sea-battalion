@@ -174,6 +174,66 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     }
   });
 
+  router.post("/harbor/foundry/buy-action-item", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.buyActionItem(auth.profile.accountId, body.itemId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/tavern/buy-boarding-gear", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.buyBoardingGear(auth.profile.accountId, body.gearId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/shipyard/upgrade-castle", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.upgradeCastle(auth.profile.accountId, body.section, body.moduleId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/shipyard/buy-gem", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.buyGem(auth.profile.accountId, body.gemId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/shipyard/equip-gem", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const profile = store.equipGem(auth.profile.accountId, body.slot, body.gemId);
+      response.json({ profile });
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
   router.post("/harbor/tavern/hire-specialist", writeLimiter, (request, response) => {
     const auth = requireAuth(request, response);
     if (!auth) return;
@@ -381,6 +441,17 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.upgradeGuildDoctrine(auth.profile.accountId);
+      response.json(result);
+    } catch (error) {
+      handleError(response, error);
+    }
+  });
+
+  router.post("/harbor/guilds/build-tower", writeLimiter, (request, response) => {
+    const auth = requireAuth(request, response);
+    if (!auth) return;
+    try {
+      const result = store.buildTerritoryTower(auth.profile.accountId, request.body);
       response.json(result);
     } catch (error) {
       handleError(response, error);

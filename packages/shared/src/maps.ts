@@ -42,6 +42,13 @@ export interface EventBossSpawn {
   waypoints: readonly Point[];
 }
 
+export interface AdmiralSpawnConfig {
+  archetype: NpcArchetypeId;
+  killsRequired: number;
+  home: Point;
+  waypoints: readonly Point[];
+}
+
 export interface SeaMapDefinition {
   id: MapId;
   code: string;
@@ -55,6 +62,7 @@ export interface SeaMapDefinition {
   territory?: TerritoryOutpost;
   eventBossArchetype?: NpcArchetypeId;
   eventBossSpawn?: EventBossSpawn;
+  admiralSpawn?: AdmiralSpawnConfig;
   npcs: readonly MapNpcSpawn[];
   monsters: readonly MapMonsterSpawn[];
   glitters: readonly Point[];
@@ -169,6 +177,16 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       { x: 1440, y: 820 },
       { x: 880, y: 180 },
     ],
+    admiralSpawn: {
+      archetype: "admiral_haven",
+      killsRequired: 5,
+      home: { x: 1120, y: 420 },
+      waypoints: [
+        { x: 1040, y: 360 },
+        { x: 1220, y: 460 },
+        { x: 1100, y: 560 },
+      ],
+    },
   },
 
   "1-2": {
@@ -286,6 +304,16 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       { x: 1440, y: 800 },
       { x: 820, y: 180 },
     ],
+    admiralSpawn: {
+      archetype: "admiral_haven",
+      killsRequired: 5,
+      home: { x: 980, y: 520 },
+      waypoints: [
+        { x: 880, y: 440 },
+        { x: 1080, y: 500 },
+        { x: 980, y: 620 },
+      ],
+    },
   },
 
   "2-1": {
@@ -342,6 +370,16 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
         { x: 640, y: 660 },
         { x: 960, y: 660 },
         { x: 800, y: 780 },
+      ],
+    },
+    admiralSpawn: {
+      archetype: "admiral_ironwake",
+      killsRequired: 5,
+      home: { x: 560, y: 540 },
+      waypoints: [
+        { x: 460, y: 460 },
+        { x: 660, y: 560 },
+        { x: 520, y: 640 },
       ],
     },
     npcs: [
@@ -544,6 +582,16 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       { x: 640, y: 280 },
       { x: 1180, y: 760 },
     ],
+    admiralSpawn: {
+      archetype: "admiral_ironwake",
+      killsRequired: 5,
+      home: { x: 1080, y: 420 },
+      waypoints: [
+        { x: 980, y: 360 },
+        { x: 1180, y: 440 },
+        { x: 1060, y: 540 },
+      ],
+    },
   },
 
   "3-1": {

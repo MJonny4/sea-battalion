@@ -1,5 +1,7 @@
 import type {
+  ActionItemId,
   AmmoTypeId,
+  BoardingGearId,
   CannonId,
   EquipmentSlot,
   ShipHullId,
@@ -31,6 +33,10 @@ export const CANNON_ICONS: Record<CannonId, string> = {
   iron_six_pounder: "/icons/cannon-iron.jpg",
   brass_twelve_pounder: "/icons/cannon-brass.jpg",
   admiralty_eighteen_pounder: "/icons/cannon-admiralty.jpg",
+  rapid_culverin: "/icons/cannon-brass.jpg",
+  siege_mortar: "/icons/cannon-specialty.jpg",
+  treasury_cannon: "/icons/cannon-admiralty.jpg",
+  repair_cannon: "/icons/ammo-repair.jpg",
 };
 
 export const AMMO_ICONS: Record<AmmoTypeId, string> = {
@@ -39,9 +45,37 @@ export const AMMO_ICONS: Record<AmmoTypeId, string> = {
   grapeshot: "/icons/ammo-grape.jpg",
   incendiary_shot: "/icons/ammo-incendiary.jpg",
   ap_shot: "/icons/ammo-ap.jpg",
+  hollow_shot: "/icons/ammo-hollow.jpg",
+  frostflame_shot: "/icons/ammo-frostflame.jpg",
+  shrapnel_shot: "/icons/ammo-shrapnel.jpg",
+  wardbreaker_shot: "/icons/ammo-wardbreaker.jpg",
+  repair_shot: "/icons/ammo-repair.jpg",
+  copper_harpoon: "/icons/harpoon-bronze.jpg",
+  lead_harpoon: "/icons/harpoon-bronze.jpg",
   bronze_harpoon: "/icons/harpoon-bronze.jpg",
   barbed_harpoon: "/icons/harpoon-barbed.jpg",
+  iron_harpoon: "/icons/harpoon-barbed.jpg",
+  steel_harpoon: "/icons/harpoon-barbed.jpg",
 };
+
+export const ACTION_ITEM_ICONS: Record<ActionItemId, string> = {
+  black_gunpowder: "/icons/item-gunpowder.jpg",
+  armor_plates: "/icons/item-armor.jpg",
+  swiftwind: "/icons/item-swiftwind.jpg",
+  emergency_patch: "/icons/item-patch.jpg",
+  dragonfire_rocket: "/icons/item-rocket.jpg",
+  contact_mine: "/icons/item-mine.jpg",
+};
+
+export const BOARDING_GEAR_ICONS: Record<BoardingGearId, string> = {
+  boarding_axes: "/icons/gear-boarding.jpg",
+  boarding_chainmail: "/icons/gear-boarding.jpg",
+  boarding_flintlocks: "/icons/gear-boarding.jpg",
+};
+
+export const CASTLE_ICON = "/icons/castle-deck.jpg";
+export const GEM_ICON = "/icons/gem-cluster.jpg";
+export const TOWER_ICON = "/icons/tower-fortress.jpg";
 
 export const EQUIPMENT_SLOT_ICONS: Record<EquipmentSlot, string> = {
   sails: "/icons/gear-sails.jpg",

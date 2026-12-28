@@ -162,7 +162,7 @@ export function stepMovement(
   }
 }
 
-export { Ship, NpcShip, SeaMonster, Glitter, SeaState } from "./state.js";
+export { Ship, NpcShip, SeaMonster, Glitter, IslandTower, SeaMine, SeaState } from "./state.js";
 export {
   COMBAT,
   HULL_DAMAGE,
@@ -206,6 +206,7 @@ export {
   type MapPortal,
   type TerritoryOutpost,
   type EventBossSpawn,
+  type AdmiralSpawnConfig,
   type MapNpcSpawn,
   type MapMonsterSpawn,
   type SeaMapDefinition,
@@ -213,7 +214,11 @@ export {
 export {
   SHIP_HULLS,
   CANNON_CATALOG,
+  CANNON_IDS,
   AMMO_CATALOG,
+  LIMITED_AMMO_IDS,
+  emptyLimitedAmmo,
+  emptyCannons,
   SALVAGE_KEY,
   CREW_CATALOG,
   MARINE_BUNDLE,
@@ -253,10 +258,16 @@ export {
   SOCIAL,
   EVENT_BOSS,
   GUILD_DOCTRINE_TIERS,
+  ISLAND_TOWER_SLOTS,
+  ISLAND_TOWER_OFFSETS,
+  ISLAND_TOWER_TYPES,
   validateChatMessage,
   validateGuildCreate,
   validateGuildDonate,
   validatePrivateMessage,
+  type IslandTowerType,
+  type IslandTowerSpec,
+  type TerritoryTowerInfo,
   type ChatChannel,
   type ChatMessage,
   type LogbookCategory,
@@ -287,6 +298,42 @@ export {
   type AuctionLotSpec,
   type AuctionLotView,
 } from "./auction.js";
+export {
+  CASTLE_SECTIONS,
+  CASTLE_LEVEL_COSTS,
+  CASTLE_CATALOG,
+  GEM_SLOTS,
+  GEM_CATALOG,
+  ACTION_ITEM_CATALOG,
+  ACTION_ITEM_IDS,
+  MINE_RULES,
+  ROCKET_RULES,
+  BOARDING_GEAR_CATALOG,
+  BOARDING_GEAR_IDS,
+  castleUpgradeCost,
+  emptyActionItems,
+  isValidGemSlot,
+  slotCategoryFor,
+  validateActionItemUse,
+  validateCastleUpgrade,
+  validateGemEquip,
+  validateTowerBuild,
+  type CastleSectionId,
+  type CastleModuleId,
+  type CastleModuleSpec,
+  type InstalledCastleModule,
+  type EquippedCastles,
+  type GemSlotId,
+  type GemCategory,
+  type GemStatType,
+  type GemId,
+  type GemSpec,
+  type EquippedGems,
+  type ActionItemId,
+  type ActionItemSpec,
+  type BoardingGearId,
+  type BoardingGearSpec,
+} from "./builds.js";
 export interface CommandError {
   code:
     | "INVALID_DESTINATION"
@@ -298,6 +345,9 @@ export interface CommandError {
     | "INVALID_CHAT"
     | "CHAT_COOLDOWN"
     | "NO_AMMO"
+    | "NO_ITEM"
+    | "ACTION_COOLDOWN"
+    | "WRONG_TARGET"
     | "NEED_KEY"
     | "SAFE_HARBOR"
     | "PVP_PROTECTED"

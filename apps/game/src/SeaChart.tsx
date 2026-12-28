@@ -35,7 +35,7 @@ export interface LockedTargetBadge {
   name: string;
   hp: number;
   maxHp: number;
-  kind: "ship" | "npc" | "monster";
+  kind: "ship" | "npc" | "monster" | "tower";
 }
 
 interface MainRigNode {
@@ -67,8 +67,29 @@ interface ShipView {
   fireTimer: number;
   lastHp: number;
   lastMaxHp: number;
+  lastVp: number;
+  lastMaxVp: number;
   name: string;
   guildTag: string;
+}
+
+interface TowerView {
+  root: THREE.Group;
+  label: THREE.Sprite;
+  labelTexture: THREE.CanvasTexture;
+  labelMaterial: THREE.SpriteMaterial;
+  towerMaterials: THREE.Material[];
+  towerGeometries: THREE.BufferGeometry[];
+  lastHp: number;
+  lastMaxHp: number;
+  towerType: string;
+}
+
+interface MineView {
+  root: THREE.Group;
+  ring: THREE.Mesh;
+  materials: THREE.Material[];
+  geometries: THREE.BufferGeometry[];
 }
 
 interface NpcView {
@@ -166,6 +187,11 @@ function ammoColorHex(ammoType?: string): number {
   if (ammoType === "incendiary_shot") return 0xff5c1a;
   if (ammoType === "chain_shot") return 0xc8eeff;
   if (ammoType === "grapeshot") return 0xff7a40;
+  if (ammoType === "hollow_shot") return 0xe3cf9d;
+  if (ammoType === "frostflame_shot") return 0x70f0ff;
+  if (ammoType === "shrapnel_shot") return 0xffa83c;
+  if (ammoType === "wardbreaker_shot") return 0xc76bff;
+  if (ammoType === "repair_shot") return 0x56eb84;
   return 0xffc252;
 }
 
@@ -344,6 +370,7 @@ function createLabelTexture(
   text: string,
   style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "boss" | "monster" | "portal",
   hpRatio?: number,
+  vpRatio?: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
@@ -431,9 +458,19 @@ function createLabelTexture(
   }
 
   if (hasBar) {
+    const hasVpBar = typeof vpRatio === "number";
     const ratio = Math.max(0, Math.min(1, hpRatio));
     const bx = Math.round(cx - barW / 2);
     const by = style === "boss" ? 41 : 33;
+    if (hasVpBar) {
+      const vpR = Math.max(0, Math.min(1, vpRatio));
+      ctx.fillStyle = "#080c10";
+      ctx.fillRect(bx - 2, by - 7, barW + 4, 6);
+      ctx.fillStyle = "rgba(18, 28, 36, 0.9)";
+      ctx.fillRect(bx, by - 6, barW, 4);
+      ctx.fillStyle = "#3dd2ff";
+      ctx.fillRect(bx, by - 6, Math.round(barW * vpR), 4);
+    }
     ctx.fillStyle = "#080c10";
     ctx.fillRect(bx - 2, by - 2, barW + 4, 12);
     ctx.fillStyle = "rgba(22, 26, 30, 0.85)";
@@ -484,7 +521,7 @@ const HOTKEY_AMMO: readonly AmmoTypeId[] = [
   "grapeshot",
   "incendiary_shot",
   "ap_shot",
-  "bronze_harpoon",
+  "copper_harpoon",
   "barbed_harpoon",
 ];
 const RULER_COLS = ["01", "02", "03", "04", "05", "06", "07", "08"] as const;
@@ -1499,6 +1536,8 @@ export function SeaChart({
     const shipViews = new Map<string, ShipView>();
     const npcViews = new Map<string, NpcView>();
     const monsterViews = new Map<string, MonsterView>();
+    const towerViews = new Map<string, TowerView>();
+    const mineViews = new Map<string, MineView>();
     let entityCounter = 0;
     let active = true;
 
@@ -1588,6 +1627,8 @@ export function SeaChart({
       z: number,
       hp: number,
       maxHp: number,
+      vp: number,
+      maxVp: number,
       assetId: ModelAssetId,
     ): ShipView {
       const root = new THREE.Group();
@@ -1616,6 +1657,7 @@ export function SeaChart({
         displayText,
         own ? "own" : "other",
         maxHp > 0 ? hp / maxHp : 1,
+        maxVp > 0 ? vp / maxVp : undefined,
       );
       const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
@@ -1648,6 +1690,8 @@ export function SeaChart({
         fireTimer: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
+        lastVp: Math.round(vp),
+        lastMaxVp: Math.round(maxVp),
         name,
         guildTag,
       };
@@ -1655,6 +1699,83 @@ export function SeaChart({
       if (cachedShip) attachShipModel(view, cachedShip, assetId);
       else applyHullDamageVisuals(view, getHullDamageStage(hp, maxHp));
       return view;
+    }
+
+    function createTowerView(
+      towerType: string,
+      guildTag: string,
+      x: number,
+      z: number,
+      hp: number,
+      maxHp: number,
+    ): TowerView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+      const roofColor =
+        towerType === "defensive" ? 0x3b86c4 : towerType === "offensive" ? 0xc43b3b : 0xd4a23b;
+      const baseGeo = new THREE.CylinderGeometry(11, 14, 10, 8);
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0x5d5852, roughness: 0.9 });
+      const bodyGeo = new THREE.CylinderGeometry(8.5, 10.5, 22, 8);
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8b6e4e, roughness: 0.8 });
+      const roofGeo = new THREE.ConeGeometry(11, 11, 8);
+      const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.45, metalness: 0.35 });
+      const base = new THREE.Mesh(baseGeo, baseMat);
+      base.position.y = 4;
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.position.y = 18;
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.position.y = 33;
+      root.add(base, body, roof);
+
+      const labelText = `${guildTag ? `[${guildTag}] ` : ""}${towerType.toUpperCase()} TOWER`;
+      const labelTexture = createLabelTexture(labelText, "npc", maxHp > 0 ? hp / maxHp : 1);
+      const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
+      const label = new THREE.Sprite(labelMaterial);
+      applyLabelScale(label, labelTexture, 24);
+      label.position.set(0, 48, 0);
+      label.renderOrder = 11;
+      root.add(label);
+
+      scene.add(root);
+      return {
+        root,
+        label,
+        labelTexture,
+        labelMaterial,
+        towerMaterials: [baseMat, bodyMat, roofMat],
+        towerGeometries: [baseGeo, bodyGeo, roofGeo],
+        lastHp: Math.round(hp),
+        lastMaxHp: Math.round(maxHp),
+        towerType,
+      };
+    }
+
+    function createMineView(x: number, z: number): MineView {
+      const root = new THREE.Group();
+      root.position.set(x, 0, z);
+      const bodyGeo = new THREE.DodecahedronGeometry(6.5, 0);
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x2c3036,
+        roughness: 0.45,
+        metalness: 0.75,
+        emissive: 0x451b06,
+        emissiveIntensity: 0.4,
+      });
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.position.y = 3.2;
+      const ringGeo = new THREE.RingGeometry(14, 17, 24);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffa62b,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.y = 0.45;
+      root.add(body, ring);
+      scene.add(root);
+      return { root, ring, materials: [bodyMat, ringMat], geometries: [bodyGeo, ringGeo] };
     }
 
     function createNpcView(
@@ -1925,6 +2046,13 @@ export function SeaChart({
             bestId = formatTargetId("monster", id);
           }
         }
+        for (const [id, tower] of state.towers ?? []) {
+          const d = Math.hypot(tower.x - gx, tower.y - gz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestId = formatTargetId("tower", id);
+          }
+        }
         for (const [id, ship] of state.ships) {
           if (id === gameRoom.sessionId) continue;
           const d = Math.hypot(ship.x - gx, ship.y - gz);
@@ -1998,12 +2126,33 @@ export function SeaChart({
             }
             if (ev.weapon === "harpoon") seaAudio.playHarpoon();
             else seaAudio.playCannon();
-            spawnPopup(
-              ev.toX,
-              ev.toY,
-              `-${ev.damage}${ev.sunk ? "!" : ""}`,
-              ev.weapon === "harpoon" ? "#60f7be" : "#ff3528",
-            );
+            if (ev.healed && ev.healed > 0) {
+              spawnPopup(ev.toX, ev.toY, `+${ev.healed} HP`, "#56eb84", 66);
+            } else {
+              const vpNote = ev.vpDamage && ev.vpDamage > 0 ? ` (${ev.vpDamage} VP)` : "";
+              const critNote = ev.crit ? " CRIT!" : "";
+              spawnPopup(
+                ev.toX,
+                ev.toY,
+                `-${ev.damage + (ev.vpDamage ?? 0)}${vpNote}${critNote}${ev.sunk ? "!" : ""}`,
+                ev.crit ? "#ffe156" : ev.weapon === "harpoon" ? "#60f7be" : "#ff3528",
+              );
+            }
+          } else if (ev.type === "action") {
+            if (ev.itemId === "dragonfire_rocket" && ev.targetX !== undefined && ev.targetY !== undefined) {
+              spawnProjectile("cannon", ev.x, ev.y, ev.targetX, ev.targetY, "incendiary_shot");
+              spawnSplash(ev.targetX, ev.targetY, "hit");
+              spawnFire(ev.targetX, 12, ev.targetY, 0xff5c1a, 1.45);
+              spawnPopup(ev.targetX, ev.targetY, `Rocket! -${ev.value ?? 65}`, "#ff9438", 78);
+            } else if (ev.itemId === "contact_mine_blast") {
+              spawnSplash(ev.x, ev.y, "hit");
+              spawnFire(ev.x, 10, ev.y, 0xffa62b, 1.55);
+              spawnPopup(ev.x, ev.y, `Mine! -${ev.value ?? 75}`, "#ffbe3b", 76);
+            } else if (ev.itemId === "emergency_patch") {
+              spawnPopup(ev.x, ev.y, `Patch +${ev.value ?? 0} HP`, "#56eb84", 64);
+            } else {
+              spawnPopup(ev.x, ev.y, ev.itemId.replace("_", " ").toUpperCase(), "#ffe37a", 62);
+            }
           } else if (ev.type === "board") {
             spawnSplash(ev.toX, ev.toY, "loot");
             seaAudio.playBoard();
@@ -2079,6 +2228,8 @@ export function SeaChart({
       const npcs = state?.npcs;
       const monsters = state?.monsters;
       const glitters = state?.glitters;
+      const towers = state?.towers;
+      const mines = state?.mines;
 
       // Remove departed entities
       for (const [id, view] of shipViews) {
@@ -2097,6 +2248,69 @@ export function SeaChart({
         if (!monsters?.has(id)) {
           disposeView(view);
           monsterViews.delete(id);
+        }
+      }
+      for (const [id, view] of towerViews) {
+        if (!towers?.has(id)) {
+          scene.remove(view.root);
+          view.labelTexture.dispose();
+          view.labelMaterial.dispose();
+          for (const mat of view.towerMaterials) mat.dispose();
+          for (const geo of view.towerGeometries) geo.dispose();
+          towerViews.delete(id);
+        }
+      }
+      for (const [id, view] of mineViews) {
+        if (!mines?.has(id)) {
+          scene.remove(view.root);
+          for (const mat of view.materials) mat.dispose();
+          for (const geo of view.geometries) geo.dispose();
+          mineViews.delete(id);
+        }
+      }
+
+      if (towers) {
+        for (const [id, tower] of towers) {
+          let view = towerViews.get(id);
+          if (!view) {
+            view = createTowerView(
+              tower.towerType,
+              tower.guildTag,
+              tower.x,
+              tower.y,
+              tower.hp,
+              tower.maxHp,
+            );
+            towerViews.set(id, view);
+          } else if (
+            Math.round(tower.hp) !== view.lastHp ||
+            Math.round(tower.maxHp) !== view.lastMaxHp
+          ) {
+            view.lastHp = Math.round(tower.hp);
+            view.lastMaxHp = Math.round(tower.maxHp);
+            view.labelTexture.dispose();
+            const labelText = `${tower.guildTag ? `[${tower.guildTag}] ` : ""}${tower.towerType.toUpperCase()} TOWER`;
+            view.labelTexture = createLabelTexture(
+              labelText,
+              "npc",
+              tower.maxHp > 0 ? tower.hp / tower.maxHp : 1,
+            );
+            view.labelMaterial.map = view.labelTexture;
+            view.labelMaterial.needsUpdate = true;
+            applyLabelScale(view.label, view.labelTexture, 24);
+          }
+        }
+      }
+
+      if (mines) {
+        for (const [id, mine] of mines) {
+          let view = mineViews.get(id);
+          if (!view) {
+            view = createMineView(mine.x, mine.y);
+            mineViews.set(id, view);
+          }
+          const pulse = 0.9 + Math.sin(elapsed * 5 + mine.x) * 0.14;
+          view.ring.scale.set(pulse, 1, pulse);
         }
       }
 
@@ -2122,6 +2336,8 @@ export function SeaChart({
               ship.y,
               ship.hp,
               ship.maxHp,
+              ship.vp ?? 0,
+              ship.maxVp ?? 0,
               desiredAsset,
             );
             shipViews.set(id, view);
@@ -2135,16 +2351,21 @@ export function SeaChart({
           if (
             Math.round(ship.hp) !== view.lastHp ||
             Math.round(ship.maxHp) !== view.lastMaxHp ||
+            Math.round(ship.vp ?? 0) !== view.lastVp ||
+            Math.round(ship.maxVp ?? 0) !== view.lastMaxVp ||
             currentTag !== view.guildTag
           ) {
             view.lastHp = Math.round(ship.hp);
             view.lastMaxHp = Math.round(ship.maxHp);
+            view.lastVp = Math.round(ship.vp ?? 0);
+            view.lastMaxVp = Math.round(ship.maxVp ?? 0);
             view.guildTag = currentTag;
             view.labelTexture.dispose();
             view.labelTexture = createLabelTexture(
               formatShipLabel(view.name, view.guildTag, own),
               own ? "own" : "other",
               ship.maxHp > 0 ? ship.hp / ship.maxHp : 1,
+              (ship.maxVp ?? 0) > 0 ? (ship.vp ?? 0) / ship.maxVp : undefined,
             );
             view.labelMaterial.map = view.labelTexture;
             view.labelMaterial.needsUpdate = true;
@@ -2367,7 +2588,7 @@ export function SeaChart({
 
       // Target lock reticle & weapon range ring
       let lockPos: Point | null = null;
-      let lockKind: "ship" | "npc" | "monster" | null = null;
+      let lockKind: "ship" | "npc" | "monster" | "tower" | null = null;
       if (hasOwn && ownTargetId) {
         const parsed = parseTargetId(ownTargetId);
         if (parsed) {
@@ -2377,6 +2598,9 @@ export function SeaChart({
             if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
           } else if (parsed.kind === "monster") {
             const v = monsterViews.get(parsed.entityId);
+            if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
+          } else if (parsed.kind === "tower") {
+            const v = towerViews.get(parsed.entityId);
             if (v) lockPos = { x: v.root.position.x, y: v.root.position.z };
           } else {
             const v = shipViews.get(parsed.entityId);
@@ -2682,6 +2906,20 @@ export function SeaChart({
       npcViews.clear();
       for (const view of monsterViews.values()) disposeView(view);
       monsterViews.clear();
+      for (const view of towerViews.values()) {
+        scene.remove(view.root);
+        view.labelTexture.dispose();
+        view.labelMaterial.dispose();
+        for (const mat of view.towerMaterials) mat.dispose();
+        for (const geo of view.towerGeometries) geo.dispose();
+      }
+      towerViews.clear();
+      for (const view of mineViews.values()) {
+        scene.remove(view.root);
+        for (const mat of view.materials) mat.dispose();
+        for (const geo of view.geometries) geo.dispose();
+      }
+      mineViews.clear();
       for (const pop of popups) {
         scene.remove(pop.sprite);
         pop.texture.dispose();

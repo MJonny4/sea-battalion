@@ -2011,9 +2011,9 @@ export function SeaChart({
       const width = Math.max(1, target!.clientWidth);
       const height = Math.max(1, target!.clientHeight);
       const aspect = width / height;
-      const neededW = SEA.width * 1.06;
-      const neededH = SEA.height * sinTheta * 1.12;
-      baseHalfH = Math.max(neededH / 2, neededW / 2 / aspect);
+      const maxHalfW = SEA.width / 2;
+      const maxHalfH = (SEA.height * sinTheta) / 2;
+      baseHalfH = Math.min(maxHalfH, maxHalfW / aspect);
       baseHalfW = baseHalfH * aspect;
 
       camera.left = -baseHalfW;
@@ -2027,6 +2027,8 @@ export function SeaChart({
     const observer = new ResizeObserver(layout);
     observer.observe(target);
     layout();
+    camera.zoom = clampedInitialZoom;
+    camera.updateProjectionMatrix();
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
@@ -2881,13 +2883,13 @@ export function SeaChart({
         projectionChanged = true;
       }
 
+      const visibleHalfW = baseHalfW / camera.zoom;
+      const visibleHalfZ = baseHalfH / camera.zoom / sinTheta;
+      const maxOffsetX = Math.max(0, SEA.width / 2 - visibleHalfW);
+      const maxOffsetZ = Math.max(0, SEA.height / 2 - visibleHalfZ);
       let desiredX = centerX;
       let desiredZ = centerZ;
-      if (targetZoom > 1.02 && hasOwn) {
-        const visibleHalfW = baseHalfW / camera.zoom;
-        const visibleHalfZ = baseHalfH / camera.zoom / sinTheta;
-        const maxOffsetX = Math.max(0, SEA.width / 2 - visibleHalfW * 0.72);
-        const maxOffsetZ = Math.max(0, SEA.height / 2 - visibleHalfZ * 0.72);
+      if (hasOwn) {
         desiredX = Math.max(centerX - maxOffsetX, Math.min(centerX + maxOffsetX, ownX));
         desiredZ = Math.max(centerZ - maxOffsetZ, Math.min(centerZ + maxOffsetZ, ownZ));
       }
@@ -2895,6 +2897,8 @@ export function SeaChart({
       const camBlend = Math.min(1, delta * 6);
       focusX += (desiredX - focusX) * camBlend;
       focusZ += (desiredZ - focusZ) * camBlend;
+      focusX = Math.max(centerX - maxOffsetX, Math.min(centerX + maxOffsetX, focusX));
+      focusZ = Math.max(centerZ - maxOffsetZ, Math.min(centerZ + maxOffsetZ, focusZ));
       camera.position.set(focusX, camHeight, focusZ + camOffsetZ);
       camera.lookAt(focusX, 0, focusZ);
       if (projectionChanged) camera.updateProjectionMatrix();

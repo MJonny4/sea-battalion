@@ -511,25 +511,27 @@ export function App() {
         <span className="sea-frame-plaque-wing" aria-hidden="true" />
       </div>
 
-      <main className="sea-frame-inner">
+      <div className="sea-frame-bezel">
         <span className="frame-corner frame-corner--tl" aria-hidden="true" />
         <span className="frame-corner frame-corner--tr" aria-hidden="true" />
         <span className="frame-corner frame-corner--bl" aria-hidden="true" />
         <span className="frame-corner frame-corner--br" aria-hidden="true" />
 
-        <SeaChart
-          minimalFrame
-          initialZoom={1.8}
-          room={room}
-          combatEvents={combatEvents}
-          coordBadgeRef={coordBadgeRef}
-          onMove={move}
-          onSelectTarget={selectTarget}
-          onSetCombatMode={setCombatMode}
-          onBoardTarget={boardTarget}
-          onToggleRepair={toggleRepair}
-        />
-      </main>
+        <main className="sea-frame-inner">
+          <SeaChart
+            minimalFrame
+            initialZoom={1.8}
+            room={room}
+            combatEvents={combatEvents}
+            coordBadgeRef={coordBadgeRef}
+            onMove={move}
+            onSelectTarget={selectTarget}
+            onSetCombatMode={setCombatMode}
+            onBoardTarget={boardTarget}
+            onToggleRepair={toggleRepair}
+          />
+        </main>
+      </div>
 
       {/* Minimal launch overlay shown ONLY when not connected */}
       {!connected && (

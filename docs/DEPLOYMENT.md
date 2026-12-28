@@ -145,6 +145,11 @@ An isolated multi-stage `Dockerfile`, `compose.yml` (`name: seebataillon`, volum
 
 ```sh
 docker compose up -d --build
+# Optional host loopback port override (defaults to 2569):
+# SEEBATAILLON_PORT=2579 docker compose -f compose.yml up -d --build
+# Containerized WAL-safe online backup:
+docker compose -f compose.yml exec -T seebataillon /app/scripts/backup-sqlite.sh /data/seebataillon.sqlite /data/backups
+# Host-side WAL-safe online backup:
 ./scripts/backup-sqlite.sh /var/lib/seebataillon/seebataillon.sqlite /var/backups/seebataillon
 ```
 

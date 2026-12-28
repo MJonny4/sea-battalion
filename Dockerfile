@@ -12,7 +12,7 @@ RUN bun install --frozen-lockfile --ignore-scripts
 COPY packages/ packages/
 COPY apps/ apps/
 
-RUN bun run build
+RUN bun run build:shared && bun run --cwd apps/backend check && bun run --cwd apps/game check && bun run --cwd apps/game build && bun run --cwd apps/backend build
 
 # Stage 2: Minimal Node 24 runtime (built-in node:sqlite, non-root user)
 FROM node:24-slim AS runtime
@@ -26,10 +26,13 @@ ENV SEEBATAILLON_DB_PATH=/data/seebataillon.sqlite
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/shared/package.json packages/shared/
+COPY --from=builder /app/packages/shared/node_modules packages/shared/node_modules
 COPY --from=builder /app/packages/shared/dist packages/shared/dist
 COPY --from=builder /app/apps/backend/package.json apps/backend/
+COPY --from=builder /app/apps/backend/node_modules apps/backend/node_modules
 COPY --from=builder /app/apps/backend/dist apps/backend/dist
 COPY --from=builder /app/apps/game/dist apps/game/dist
+COPY scripts/backup-sqlite.sh scripts/backup-sqlite.sh
 
 RUN mkdir -p /data && chown node:node /data
 USER node

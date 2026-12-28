@@ -6,7 +6,7 @@ services:
     container_name: seebataillon
     restart: unless-stopped
     ports:
-      - "127.0.0.1:2569:2569"
+      - "127.0.0.1:${SEEBATAILLON_PORT:-2569}:2569"
     environment:
       NODE_ENV: production
       HOST: "0.0.0.0"

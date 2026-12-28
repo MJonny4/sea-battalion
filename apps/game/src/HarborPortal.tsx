@@ -692,8 +692,10 @@ export function HarborPortal({
                 <dd>{stats.speed} u/s</dd>
               </div>
               <div>
-                <dt>Broadside damage</dt>
-                <dd>{stats.cannonDamage} dmg</dd>
+                <dt>Broadside · Harpoon</dt>
+                <dd>
+                  {stats.cannonDamage} · {stats.harpoonDamage} dmg
+                </dd>
               </div>
               <div>
                 <dt>Reload · Repair</dt>
@@ -846,6 +848,13 @@ export function HarborPortal({
             const spec = CANNON_CATALOG[id];
             const ownedCount = profile.cannons[id] ?? 0;
             const slotsFull = totalCannons >= stats.cannonSlots;
+            const hasWeakerCannon = (Object.keys(CANNON_CATALOG) as CannonId[]).some(
+              otherId =>
+                CANNON_CATALOG[otherId].damagePerCannon < spec.damagePerCannon &&
+                (profile.cannons[otherId] ?? 0) > 0,
+            );
+            const canUpgradeSlot = slotsFull && hasWeakerCannon;
+            const blockedBySlots = slotsFull && !canUpgradeSlot;
             const usesDb = Boolean(spec.doubloonPrice && spec.doubloonPrice > 0);
             const cantAfford = usesDb
               ? profile.doubloons < (spec.doubloonPrice ?? 0)
@@ -873,16 +882,22 @@ export function HarborPortal({
                 </dl>
                 <button
                   type="button"
-                  disabled={working || slotsFull || cantAfford}
+                  disabled={working || blockedBySlots || cantAfford}
                   onClick={() =>
                     void runAction(
                       "/api/harbor/foundry/buy-cannon",
                       { cannonId: id },
-                      `Mounted a ${spec.name}.`,
+                      canUpgradeSlot
+                        ? `Upgraded a weaker gun slot to ${spec.name}.`
+                        : `Mounted a ${spec.name}.`,
                     )
                   }
                 >
-                  {slotsFull ? "All slots full" : `Buy Cannon (${priceText})`}
+                  {blockedBySlots
+                    ? "All slots full"
+                    : canUpgradeSlot
+                      ? `Upgrade Slot (${priceText})`
+                      : `Buy Cannon (${priceText})`}
                 </button>
               </article>
             );

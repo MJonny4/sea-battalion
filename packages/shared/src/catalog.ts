@@ -210,11 +210,11 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     kind: "cannon",
     bundleSize: 25,
     price: 30,
-    damageMultiplier: 1.35,
+    damageMultiplier: 1.15,
     burnDamage: 10,
     burnTicks: 3,
     burnIntervalMs: 1500,
-    description: "Heated pitch shot dealing 35% bonus damage plus 3 × 10 burn damage over time.",
+    description: "Heated pitch shot dealing 15% bonus damage plus 3 × 10 burn damage over time.",
   },
   ap_shot: {
     id: "ap_shot",
@@ -222,8 +222,8 @@ export const AMMO_CATALOG: Record<AmmoTypeId, AmmoSpec> = {
     kind: "cannon",
     bundleSize: 20,
     price: 45,
-    damageMultiplier: 1.55,
-    description: "Hardened steel shot dealing 55% bonus hull damage against ironclads and flagships.",
+    damageMultiplier: 1.65,
+    description: "Hardened steel shot dealing 65% bonus hull damage against ironclads and flagships.",
   },
   bronze_harpoon: {
     id: "bronze_harpoon",
@@ -573,6 +573,7 @@ export interface ComputedShipStats {
   maxHp: number;
   speed: number;
   cannonDamage: number;
+  harpoonDamage: number;
   cannonReloadMs: number;
   repairPerSecond: number;
   goldMultiplier: number;
@@ -613,6 +614,11 @@ export function computeShipStats(
     plating.bonusCannonDamage +
     figurehead.bonusCannonDamage;
 
+  const harpoonDamage =
+    COMBAT.baseHarpoonDamage +
+    (hull.cannonSlots - SHIP_HULLS.ship_cutter.cannonSlots) * 2 +
+    Math.floor(figurehead.bonusCannonDamage / 2);
+
   const maxHp = hull.maxHp + sails.bonusHp + plating.bonusHp + figurehead.bonusHp;
 
   const baseSpeed = hull.speed + sails.bonusSpeed + plating.bonusSpeed + figurehead.bonusSpeed;
@@ -638,6 +644,7 @@ export function computeShipStats(
     maxHp,
     speed: Math.round(baseSpeed * speedMult),
     cannonDamage,
+    harpoonDamage,
     cannonReloadMs,
     repairPerSecond,
     goldMultiplier,

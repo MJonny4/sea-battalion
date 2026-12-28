@@ -2,7 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   COMBAT,
+  MAPS,
   MAP_1_1,
+  NPC_ARCHETYPES,
   canAttackTarget,
   canBoardTarget,
   computeDamage,
@@ -158,5 +160,35 @@ describe("combat rules", () => {
     assert.equal(stats.xpMultiplier, 1.1);
     assert.equal(stats.marines, 10);
     assert.ok(stats.speed > 190);
+  });
+
+  it("scales harpoon damage across ship hulls and keeps 2/1 boss spawn clear of North Gate", () => {
+    const cutter = computeShipStats({
+      activeShipId: "ship_cutter",
+      cannons: { iron_six_pounder: 4 },
+    });
+    const corvette = computeShipStats({
+      activeShipId: "ship_corvette",
+      cannons: { iron_six_pounder: 4 },
+    });
+    const dreadnought = computeShipStats({
+      activeShipId: "ship_dreadnought",
+      cannons: { iron_six_pounder: 4 },
+      equipment: { sails: "canvas_sails", plating: "oak_planks", figurehead: "gilded_phoenix" },
+    });
+    assert.equal(cutter.harpoonDamage, 28);
+    assert.equal(corvette.harpoonDamage, 36);
+    assert.equal(dreadnought.harpoonDamage, 65);
+
+    const northGateArrival = MAPS["1-2"].portals.find(p => p.targetMapId === "2-1")!;
+    const bossSpawn = MAPS["2-1"].eventBossSpawn!;
+    const dist = Math.hypot(
+      bossSpawn.home.x - northGateArrival.arrivalX,
+      bossSpawn.home.y - northGateArrival.arrivalY,
+    );
+    assert.ok(
+      dist > NPC_ARCHETYPES.renegade_commodore.aggroRadius,
+      `Expected boss spawn dist (${dist}) > aggroRadius (${NPC_ARCHETYPES.renegade_commodore.aggroRadius})`,
+    );
   });
 });

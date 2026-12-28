@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@colyseus/sdk";
 import {
+  AMMO_CATALOG,
+  AUCTION,
   canBoardTarget,
   computeShipStats,
   formatTargetId,
@@ -9,7 +11,7 @@ import {
   type CombatEvent,
   type SeaState,
 } from "@seebataillon/shared";
-import { GameStore } from "../apps/backend/src/db.ts";
+import { GameStore, StoreError } from "../apps/backend/src/db.ts";
 import { createGameServer } from "../apps/backend/src/server.ts";
 
 function wait(ms: number) {
@@ -127,6 +129,51 @@ test("GameStore handles Battalion Treasury donations, Fleet Doctrine upgrades, a
     // Buy Grapeshot bundle (25 for 20g)
     const afterGrape = store.buyAmmo(a.profile.accountId, "grapeshot");
     assert.equal(afterGrape.ammo.grapeshot, 25);
+  } finally {
+    store.close();
+  }
+});
+
+test("Refinement balance: ammo roles, auction cadence, and full-slot cannon tier upgrades", () => {
+  assert.ok(AMMO_CATALOG.ap_shot.damageMultiplier > AMMO_CATALOG.incendiary_shot.damageMultiplier);
+  assert.equal(AUCTION.roundDurationMs, 15 * 60 * 1000);
+
+  const store = new GameStore(":memory:");
+  try {
+    const { profile } = store.registerAccount("gunner_ref", "secret123", "Gunner Ref");
+    store.saveVoyageProgress(profile.accountId, {
+      gold: 500,
+      doubloons: 60,
+      xp: 0,
+      rank: 1,
+      kills: 0,
+      currentMapId: "1-1",
+      ammo: { chain_shot: 0, grapeshot: 0, incendiary_shot: 0, ap_shot: 0, barbed_harpoon: 0 },
+      activeQuest: null,
+    });
+
+    // Equal/lower tier cannon on a full 4/4 Cutter is still rejected
+    assert.throws(
+      () => store.buyCannon(profile.accountId, "iron_six_pounder"),
+      (err: unknown) => err instanceof StoreError && err.code === "SLOTS_FULL",
+    );
+
+    // Higher-tier brass cannon replaces 1 starter iron cannon on a full 4/4 Cutter
+    const before = computeShipStats(store.getProfile(profile.accountId)!);
+    const afterBrass = store.buyCannon(profile.accountId, "brass_twelve_pounder");
+    assert.equal(afterBrass.cannons.iron_six_pounder, 3);
+    assert.equal(afterBrass.cannons.brass_twelve_pounder, 1);
+    const mid = computeShipStats(afterBrass);
+    assert.equal(mid.cannonCount, 4);
+    assert.ok(mid.cannonDamage > before.cannonDamage);
+
+    // Admiralty 18-pounder replaces weakest cannon (iron first)
+    const afterAdmiralty = store.buyCannon(profile.accountId, "admiralty_eighteen_pounder");
+    assert.equal(afterAdmiralty.cannons.iron_six_pounder, 2);
+    assert.equal(afterAdmiralty.cannons.brass_twelve_pounder, 1);
+    assert.equal(afterAdmiralty.cannons.admiralty_eighteen_pounder, 1);
+    assert.equal(computeShipStats(afterAdmiralty).cannonCount, 4);
+    assert.ok(computeShipStats(afterAdmiralty).cannonDamage > mid.cannonDamage);
   } finally {
     store.close();
   }

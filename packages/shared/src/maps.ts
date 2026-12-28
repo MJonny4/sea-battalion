@@ -337,11 +337,11 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
       captureRadius: 115,
     },
     eventBossSpawn: {
-      home: { x: 800, y: 340 },
+      home: { x: 800, y: 700 },
       waypoints: [
-        { x: 640, y: 340 },
-        { x: 960, y: 340 },
-        { x: 800, y: 440 },
+        { x: 640, y: 660 },
+        { x: 960, y: 660 },
+        { x: 800, y: 780 },
       ],
     },
     npcs: [

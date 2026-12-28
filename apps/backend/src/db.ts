@@ -753,17 +753,24 @@ export class GameStore {
         (profile.cannons.iron_six_pounder ?? 0) +
         (profile.cannons.brass_twelve_pounder ?? 0) +
         (profile.cannons.admiralty_eighteen_pounder ?? 0);
+      const nextCannons: Record<CannonId, number> = { ...profile.cannons };
       if (totalCannons >= hull.cannonSlots) {
-        throw new StoreError(
-          400,
-          "SLOTS_FULL",
-          `Your ${hull.name} has all ${hull.cannonSlots} cannon slots filled.`,
+        const replaceOrder: CannonId[] = ["iron_six_pounder", "brass_twelve_pounder"];
+        const weakerId = replaceOrder.find(
+          id =>
+            CANNON_CATALOG[id].damagePerCannon < spec.damagePerCannon &&
+            (nextCannons[id] ?? 0) > 0,
         );
+        if (!weakerId) {
+          throw new StoreError(
+            400,
+            "SLOTS_FULL",
+            `Your ${hull.name} has all ${hull.cannonSlots} cannon slots filled.`,
+          );
+        }
+        nextCannons[weakerId] = Math.max(0, (nextCannons[weakerId] ?? 0) - 1);
       }
-      const nextCannons: Record<CannonId, number> = {
-        ...profile.cannons,
-        [spec.id]: (profile.cannons[spec.id] ?? 0) + 1,
-      };
+      nextCannons[spec.id] = (nextCannons[spec.id] ?? 0) + 1;
       if (spec.doubloonPrice && spec.doubloonPrice > 0) {
         if (profile.doubloons < spec.doubloonPrice) {
           throw new StoreError(

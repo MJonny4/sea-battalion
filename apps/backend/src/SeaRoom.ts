@@ -238,7 +238,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     }
     if (this.mapDef.lockboxes) {
       for (const spot of this.mapDef.lockboxes) {
-        this.spawnGlitter("lockbox", spot, 120);
+        this.spawnGlitter("lockbox", spot, this.lockboxGold());
       }
     }
 
@@ -599,7 +599,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         baseXpMultiplier: stats.xpMultiplier,
         goldMultiplier: stats.goldMultiplier + territoryGoldBonus,
         xpMultiplier: stats.xpMultiplier + territoryXpBonus,
-        harpoonDamage: COMBAT.baseHarpoonDamage,
+        harpoonDamage: stats.harpoonDamage,
         respawnIndex: spawnIndex,
         transferring: false,
         activeQuest: profile.activeQuest ? { ...profile.activeQuest } : null,
@@ -726,6 +726,18 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   private safeHarborName(): string {
     return this.mapDef.islands[0]?.name ?? "Safe Harbor";
+  }
+
+  private lockboxGold(): number {
+    return this.mapDef.id === "3-1" ? 180 : 120;
+  }
+
+  private lockboxDoubloons(): number {
+    return this.mapDef.id === "3-1" ? 20 : 15;
+  }
+
+  private lockboxXp(): number {
+    return this.mapDef.id === "3-1" ? 45 : 30;
   }
 
   private defaultSpawnPoint(index: number): Point {
@@ -866,7 +878,8 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         PVP_PROTECTED:
           "PvP boarding is disabled in coastal sectors. Sail to Sector 2/1 (Marrow Sound).",
         NEED_MARINES: `Hire at least ${COMBAT.boardingMinMarines} boarding marines at the Tavern.`,
-        TARGET_TOO_STRONG: "Weaken the enemy ship to 50% HP or lower before boarding.",
+        TARGET_TOO_STRONG:
+          "Weaken the enemy ship to 50% HP (65% with Grapeshot) before boarding.",
         OUT_OF_RANGE: `Close to within ${COMBAT.boardingRange} units to throw grappling hooks.`,
       };
       this.sendClientError(sessionId, check.reason, messages[check.reason]);
@@ -876,7 +889,15 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     rt.lastBoardAt = this.simTimeMs;
     ship.repairing = false;
     const damage = 25 + ship.marines * 2;
-    const bonusGold = Math.round(20 * rt.goldMultiplier);
+    const baseBonusGold =
+      target.kind === "npc"
+        ? target.entity.tier === 3
+          ? 65
+          : target.entity.tier === 2
+            ? 35
+            : 20
+        : 40;
+    const bonusGold = Math.round(baseBonusGold * rt.goldMultiplier);
 
     target.entity.hp = Math.max(0, target.entity.hp - damage);
     const captured = target.entity.hp <= 0;
@@ -1108,9 +1129,10 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             ship.salvageKeys -= 1;
             rt.lockboxesOpened += 1;
             const gainedGold = Math.round(glitter.gold * rt.goldMultiplier);
-            const gainedXp = Math.round(30 * rt.xpMultiplier);
+            const gainedDoubloons = this.lockboxDoubloons();
+            const gainedXp = Math.round(this.lockboxXp() * rt.xpMultiplier);
             ship.gold += gainedGold;
-            ship.doubloons += 15;
+            ship.doubloons += gainedDoubloons;
             ship.xp += gainedXp;
             ship.apShotCount += 5;
             if (rt.activeQuest && rt.activeQuest.status === "active") {
@@ -1120,7 +1142,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
             this.queueLogbook(
               rt,
               "voyage",
-              `Unlocked a Sunken Lockbox in ${this.mapDef.code} (+${gainedGold}g, +15 Db, +${gainedXp} XP, +5 AP Shot).`,
+              `Unlocked a Sunken Lockbox in ${this.mapDef.code} (+${gainedGold}g, +${gainedDoubloons} Db, +${gainedXp} XP, +5 AP Shot).`,
             );
             this.state.glitters.delete(glitterId);
             this.glitterRuntime.delete(glitterId);
@@ -1130,7 +1152,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
               y: glitter.y,
               gold: gainedGold,
               xp: gainedXp,
-              doubloons: 15,
+              doubloons: gainedDoubloons,
               sessionId,
               kind: "lockbox",
             });
@@ -1210,7 +1232,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     }
     if (this.mapDef.lockboxes && this.countGlittersByKind("lockbox") < this.mapDef.lockboxes.length) {
       const idx = this.ambientCursor++ % this.mapDef.lockboxes.length;
-      this.spawnGlitter("lockbox", this.mapDef.lockboxes[idx], 120);
+      this.spawnGlitter("lockbox", this.mapDef.lockboxes[idx], this.lockboxGold());
     }
 
     // 5. Process respawns
@@ -1238,6 +1260,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   }
 
   private tickBurns() {
+    const burnIntervalMs = AMMO_CATALOG.incendiary_shot.burnIntervalMs ?? 1500;
     for (const [npcId, npc] of [...this.state.npcs.entries()]) {
       const rt = this.npcRuntime.get(npcId);
       if (!rt || rt.burnTicksRemaining <= 0 || this.simTimeMs < rt.burnNextAtMs) continue;
@@ -1246,7 +1269,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         continue;
       }
       rt.burnTicksRemaining -= 1;
-      rt.burnNextAtMs = this.simTimeMs + 1500;
+      rt.burnNextAtMs = this.simTimeMs + burnIntervalMs;
       const dmg = Math.max(1, rt.burnDamage);
       npc.hp = Math.max(0, npc.hp - dmg);
       const sunk = npc.hp <= 0;
@@ -1283,7 +1306,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         continue;
       }
       rt.burnTicksRemaining -= 1;
-      rt.burnNextAtMs = this.simTimeMs + 1500;
+      rt.burnNextAtMs = this.simTimeMs + burnIntervalMs;
       const dmg = Math.max(1, rt.burnDamage);
       ship.hp = Math.max(0, ship.hp - dmg);
       ship.repairing = false;
@@ -1503,9 +1526,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
         npcRt.slowUntilMs = this.simTimeMs + ammoSpec.slowMs;
       }
       if (npcRt && ammoSpec.burnDamage && ammoSpec.burnTicks && ammoSpec.burnIntervalMs) {
+        if (npcRt.burnTicksRemaining <= 0) {
+          npcRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
+        }
         npcRt.burnDamage = ammoSpec.burnDamage;
         npcRt.burnTicksRemaining = ammoSpec.burnTicks;
-        npcRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
         npcRt.burnSourceSessionId = sessionId;
       }
       if (npcRt && ammoSpec.weakenBoardingMs) {
@@ -1553,9 +1578,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
           victimRt.slowUntilMs = this.simTimeMs + ammoSpec.slowMs;
         }
         if (ammoSpec.burnDamage && ammoSpec.burnTicks && ammoSpec.burnIntervalMs) {
+          if (victimRt.burnTicksRemaining <= 0) {
+            victimRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
+          }
           victimRt.burnDamage = ammoSpec.burnDamage;
           victimRt.burnTicksRemaining = ammoSpec.burnTicks;
-          victimRt.burnNextAtMs = this.simTimeMs + ammoSpec.burnIntervalMs;
           victimRt.burnSourceSessionId = sessionId;
         }
         if (ammoSpec.stripsMarines && ammoSpec.stripsMarines > 0) {
@@ -1624,7 +1651,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       if (killer.salvageKeys < SALVAGE_KEY.maxKeys) {
         killer.salvageKeys += 1;
       }
-      this.spawnGlitter("lockbox", { x: npc.x - 16, y: npc.y + 14 }, 140);
+      this.spawnGlitter(
+        "lockbox",
+        { x: npc.x - 16, y: npc.y + 14 },
+        this.mapDef.id === "3-1" ? 200 : 140,
+      );
       this.emitAnnouncement(
         "event",
         `Event Victory: ${killer.name} sank the ${npc.name} (+${goldEarned}g, +${bossDoubloons} Db, +${xpEarned} XP, +1 Salvage Key)!`,
@@ -1760,6 +1791,8 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       if (!targetShip && spec.aggressive) {
         let bestDist = spec.aggroRadius;
         for (const [sid, ship] of this.state.ships) {
+          const shipRt = this.shipRuntime.get(sid);
+          if (shipRt && this.simTimeMs - shipRt.joinedAtMs < 2500) continue;
           if (isPointInSafeHarbor(ship, this.mapDef.islands)) continue;
           const d = Math.hypot(ship.x - npc.x, ship.y - npc.y);
           if (d <= bestDist && Math.hypot(ship.x - rt.home.x, ship.y - rt.home.y) <= spec.leashRadius) {

@@ -1,5 +1,5 @@
 export const AUCTION = {
-  roundDurationMs: 60 * 60 * 1000,
+  roundDurationMs: 15 * 60 * 1000,
   minBidIncrement: 10,
   maxBid: 500_000,
 } as const;
@@ -38,7 +38,7 @@ export const AUCTION_LOT_SPECS: readonly AuctionLotSpec[] = [
   {
     specId: "lot_ap_crate",
     title: "Armor-Piercing Shot Crate (×40)",
-    description: "Double crate of hardened steel AP cannonballs (155% hull damage).",
+    description: "Double crate of hardened steel AP cannonballs (165% hull damage).",
     rewardKind: "ammo",
     itemId: "ap_shot",
     quantity: 40,

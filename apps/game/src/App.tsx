@@ -34,6 +34,7 @@ import { seaAudio } from "./audio";
 import { ACTION_ITEM_ICONS, AMMO_ICONS } from "./harborAssets";
 import { Minimap, type MinimapContact } from "./Minimap";
 import { SeaChart } from "./SeaChart";
+import { postTabSync, subscribeTabSync } from "./tabSync";
 
 const HarborPortal = lazy(() =>
   import("./HarborPortal").then(m => ({ default: m.HarborPortal })),
@@ -41,51 +42,6 @@ const HarborPortal = lazy(() =>
 
 function renderQuickbarIcon(id: string) {
   switch (id) {
-    case "round_shot":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="6" fill="#c9d0d6" stroke="#1b1b1d" strokeWidth="1.5" />
-          <circle cx="8" cy="8" r="1.6" fill="#ffffff" />
-        </svg>
-      );
-    case "chain_shot":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <line x1="6" y1="10" x2="14" y2="10" stroke="#e4eef2" strokeWidth="2" strokeDasharray="2 1" />
-          <circle cx="5.5" cy="10" r="3.4" fill="#9fb6c4" stroke="#13222b" strokeWidth="1.3" />
-          <circle cx="14.5" cy="10" r="3.4" fill="#9fb6c4" stroke="#13222b" strokeWidth="1.3" />
-        </svg>
-      );
-    case "grapeshot":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="7" cy="12" r="3" fill="#ff9e68" stroke="#2c170f" strokeWidth="1.2" />
-          <circle cx="13" cy="12" r="3" fill="#ff9e68" stroke="#2c170f" strokeWidth="1.2" />
-          <circle cx="10" cy="7" r="3" fill="#ffc48c" stroke="#2c170f" strokeWidth="1.2" />
-        </svg>
-      );
-    case "incendiary_shot":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M10 2 C13 6 16 8 15 13 A5 5 0 1 1 5 13 C4 9 7 7 10 2 Z" fill="#ff6a1a" stroke="#301205" strokeWidth="1.2" />
-          <circle cx="10" cy="12.5" r="2.7" fill="#ffe16a" />
-        </svg>
-      );
-    case "ap_shot":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <polygon points="10,2 16,10 10,18 4,10" fill="#46d8ff" stroke="#0d2633" strokeWidth="1.3" />
-          <circle cx="10" cy="10" r="2.2" fill="#e6fbff" />
-        </svg>
-      );
-    case "bronze_harpoon":
-    case "barbed_harpoon":
-      return (
-        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
-          <line x1="4" y1="16" x2="15" y2="5" stroke={id === "barbed_harpoon" ? "#6ff7c5" : "#d8a85f"} strokeWidth="2.2" />
-          <polygon points="17,3 11,4.5 15.5,9" fill={id === "barbed_harpoon" ? "#6ff7c5" : "#f0ca7d"} />
-        </svg>
-      );
     case "repair":
       return (
         <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
@@ -97,6 +53,13 @@ function renderQuickbarIcon(id: string) {
         <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
           <path d="M3 12 L15 8 L16 11 L4 15 Z" fill="#d8b46f" stroke="#26190d" strokeWidth="1.2" />
           <circle cx="8" cy="14" r="2.5" fill="#6b4d2e" stroke="#1e140c" strokeWidth="1" />
+        </svg>
+      );
+    case "barbed_harpoon":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <line x1="4" y1="16" x2="15" y2="5" stroke="#6ff7c5" strokeWidth="2.2" />
+          <polygon points="17,3 11,4.5 15.5,9" fill="#6ff7c5" />
         </svg>
       );
     default:
@@ -216,18 +179,30 @@ interface GlitterSummary extends Point {
   gold: number;
 }
 
+function isSeaRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.pathname === "/play" || window.location.pathname === "/play/";
+}
+
 export function App() {
+  const isSeaTab = isSeaRoute();
   const room = useRef<GameRoom | null>(null);
   const combatEvents = useRef<CombatEvent[]>([]);
   const minimapViewportRef = useRef<SVGRectElement | null>(null);
+  const coordBadgeRef = useRef<HTMLSpanElement | null>(null);
   const generation = useRef(0);
   const lastMove = useRef(0);
   const lastAuthOptions = useRef<{ name?: string; token?: string }>({});
-  const [view, setView] = useState<"sea" | "harbor">("sea");
+  const autoLaunchPendingRef = useRef(
+    isSeaTab && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("launch") === "1",
+  );
+  const lastProgressKeyRef = useRef("");
+  const profileRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeMapId, setActiveMapId] = useState<MapId>("1-1");
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<CaptainProfile | null>(null);
   const [phase, setPhase] = useState<"idle" | "joining" | "connected" | "leaving">("idle");
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [captains, setCaptains] = useState<Captain[]>([]);
@@ -272,22 +247,6 @@ export function App() {
     [authToken],
   );
 
-  useEffect(() => {
-    void refreshProfile(null);
-    return () => {
-      generation.current++;
-      if (announcementTimer.current) clearTimeout(announcementTimer.current);
-      const active = room.current;
-      room.current = null;
-      void active?.leave().catch(() => {});
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (connected && view === "sea") document.getElementById("ocean-chart")?.focus();
-  }, [connected, view, activeMapId]);
-
   const launchSea = useCallback(
     async (
       options: { name?: string; token?: string; fromMapId?: MapId },
@@ -303,7 +262,6 @@ export function App() {
 
       lastAuthOptions.current = options.token ? { token: options.token } : { name: options.name };
       setPhase("joining");
-      setView("sea");
       setActiveMapId(targetMapId);
       setError("");
       combatEvents.current = [];
@@ -429,7 +387,7 @@ export function App() {
           );
           setPhase("connected");
         };
-        const disconnected = () => {
+        const disconnected = (code?: number) => {
           if (room.current !== active) return;
           room.current = null;
           combatEvents.current = [];
@@ -437,13 +395,18 @@ export function App() {
           setNpcs([]);
           setMonsters([]);
           setGlitters([]);
+          setTowers([]);
           setPhase("idle");
-          setError("Connection lost. Your guest voyage ended. Set sail to start again.");
+          setError(
+            code === 4001
+              ? "Your voyage moved to another sea window. Set sail to resume here."
+              : "Connection lost. Your guest voyage ended. Set sail to start again.",
+          );
           void active.leave().catch(() => {});
         };
         active.onStateChange(update);
-        active.onDrop(disconnected);
-        active.onLeave(disconnected);
+        active.onDrop(code => disconnected(code));
+        active.onLeave(code => disconnected(code));
         active.onError(() => {
           if (room.current === active) {
             setError("The server reported a connection error. Leave the sea and try again.");
@@ -496,6 +459,141 @@ export function App() {
     [],
   );
 
+  // Give each tab a deterministic window name and initialize session
+  useEffect(() => {
+    window.name = isSeaTab ? "seebataillon_sea" : "seebataillon_portal";
+    document.title = isSeaTab ? "Seebataillon — Sea Chart" : "Seebataillon — Harbor Portal";
+
+    void refreshProfile(null).then(async loaded => {
+      if (isSeaTab && autoLaunchPendingRef.current) {
+        autoLaunchPendingRef.current = false;
+        window.history.replaceState(null, "", "/play");
+        if (loaded) {
+          const freshRes = await fetch("/api/harbor/profile").catch(() => null);
+          const freshJson = freshRes?.ok
+            ? ((await freshRes.json().catch(() => null)) as {
+                token?: string;
+                profile?: CaptainProfile;
+              } | null)
+            : null;
+          if (freshJson?.token && freshJson.profile) {
+            void launchSea({ token: freshJson.token }, freshJson.profile.currentMapId ?? "1-1");
+          }
+        }
+      }
+    });
+
+    return () => {
+      generation.current++;
+      if (announcementTimer.current) clearTimeout(announcementTimer.current);
+      if (profileRefreshTimerRef.current) clearTimeout(profileRefreshTimerRef.current);
+      const active = room.current;
+      room.current = null;
+      void active?.leave().catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cross-tab BroadcastChannel sync
+  useEffect(() => {
+    return subscribeTabSync(msg => {
+      if (msg.type === "auth-logout") {
+        const active = room.current;
+        room.current = null;
+        if (active) void active.leave().catch(() => {});
+        setCaptains([]);
+        setNpcs([]);
+        setMonsters([]);
+        setGlitters([]);
+        setTowers([]);
+        setPhase("idle");
+        setAuthToken(null);
+        setProfile(null);
+        return;
+      }
+      if (!isSeaTab) {
+        if (msg.type === "sea-progress") {
+          setProfile(prev => {
+            if (!prev || prev.accountId !== msg.accountId) return prev;
+            return {
+              ...prev,
+              gold: msg.gold,
+              doubloons: msg.doubloons,
+              xp: msg.xp,
+              rank: msg.rank,
+              kills: msg.kills,
+              marines: msg.marines,
+              salvageKeys: msg.salvageKeys,
+            };
+          });
+          if (profileRefreshTimerRef.current) clearTimeout(profileRefreshTimerRef.current);
+          profileRefreshTimerRef.current = setTimeout(() => {
+            void refreshProfile();
+          }, 500);
+        }
+      } else {
+        if (msg.type === "harbor-updated") {
+          if (!room.current) void refreshProfile();
+        } else if (msg.type === "focus-sea") {
+          try {
+            window.focus();
+          } catch {
+            // ignore
+          }
+          if (!room.current && authToken && profile) {
+            void launchSea({ token: authToken }, msg.mapId ?? profile.currentMapId ?? "1-1");
+          }
+        }
+      }
+    });
+  }, [isSeaTab, authToken, profile, refreshProfile, launchSea]);
+
+  // Broadcast live sea earnings/stock changes back to the Harbor Portal tab
+  useEffect(() => {
+    if (!isSeaTab || !connected || !own || !profile) return;
+    const key = `${own.gold}:${own.doubloons}:${own.xp}:${own.rank}:${own.kills}:${own.marines}:${own.salvageKeys}`;
+    if (key === lastProgressKeyRef.current) return;
+    lastProgressKeyRef.current = key;
+    postTabSync({
+      type: "sea-progress",
+      accountId: profile.accountId,
+      gold: own.gold,
+      doubloons: own.doubloons,
+      xp: own.xp,
+      rank: own.rank,
+      kills: own.kills,
+      marines: own.marines,
+      salvageKeys: own.salvageKeys,
+    });
+  }, [isSeaTab, connected, own, profile]);
+
+  useEffect(() => {
+    if (isSeaTab && connected) document.getElementById("ocean-chart")?.focus();
+  }, [isSeaTab, connected, activeMapId]);
+
+  const openSeaTab = useCallback(
+    (autoLaunch: boolean) => {
+      const targetUrl = autoLaunch ? "/play?launch=1" : "/play";
+      postTabSync({ type: "focus-sea", mapId: profile?.currentMapId });
+      const win = window.open(targetUrl, "seebataillon_sea");
+      if (!win) {
+        window.location.assign(targetUrl);
+      } else {
+        win.focus();
+      }
+    },
+    [profile?.currentMapId],
+  );
+
+  const openPortalTab = useCallback(() => {
+    const win = window.open("/", "seebataillon_portal");
+    if (!win) {
+      window.location.assign("/");
+    } else {
+      win.focus();
+    }
+  }, []);
+
   async function join(event: FormEvent) {
     event.preventDefault();
     if (phase !== "idle") return;
@@ -513,7 +611,7 @@ export function App() {
     await launchSea({ name: cleaned }, "1-1");
   }
 
-  async function leave(openHarbor = false) {
+  async function leave(focusPortal = false) {
     const active = room.current;
     if (!active || phase !== "connected") return;
     const version = ++generation.current;
@@ -524,6 +622,7 @@ export function App() {
     setNpcs([]);
     setMonsters([]);
     setGlitters([]);
+    setTowers([]);
     setError("");
     await active.leave().catch(() => {});
     if (generation.current !== version) return;
@@ -531,8 +630,8 @@ export function App() {
     if (authToken) {
       await refreshProfile(authToken);
     }
-    if (openHarbor) {
-      setView("harbor");
+    if (focusPortal) {
+      openPortalTab();
     } else {
       requestAnimationFrame(() => document.getElementById("captain-name")?.focus());
     }
@@ -552,6 +651,7 @@ export function App() {
     setProfile(null);
     setActiveMapId("1-1");
     setError("");
+    postTabSync({ type: "auth-logout" });
   }
 
   const move = useCallback((point: Point) => {
@@ -626,6 +726,76 @@ export function App() {
     move({ x: Number(values.get("x")), y: Number(values.get("y")) });
   }
 
+  // ---- TAB 1: HARBOR PORTAL (/) ----
+  if (!isSeaTab) {
+    return (
+      <>
+        <a className="skip-link" href="#main">
+          Skip to main content
+        </a>
+        <header className="masthead">
+          <div className="identity">
+            <img src="/flag.svg" width="32" height="32" alt="" />
+            <h1>Seebataillon</h1>
+          </div>
+          <nav className="top-nav" aria-label="Primary views">
+            <button type="button" className="nav-active">
+              {profile
+                ? `Harbor Portal (${profile.captainName}${profile.unreadMessages > 0 ? ` · ${profile.unreadMessages} Mail` : ""})`
+                : "Harbor Portal"}
+            </button>
+            <button type="button" onClick={() => openSeaTab(Boolean(profile))}>
+              {profile ? "Open Sea Chart" : "Guest Quick Sail"}
+            </button>
+            <button
+              type="button"
+              id="audio-toggle"
+              aria-pressed={muted}
+              onClick={handleToggleAudio}
+            >
+              {muted ? "Sound: Muted" : "Sound: On"}
+            </button>
+          </nav>
+          <p className="connection" role="status">
+            {profile ? `${profile.gold}g · ${profile.doubloons} Db` : "Port Alder"}
+          </p>
+        </header>
+        <main id="main">
+          <Suspense
+            fallback={
+              <section className="harbor-panel">
+                <p>Loading Harbor…</p>
+              </section>
+            }
+          >
+            <HarborPortal
+              profile={profile}
+              token={authToken}
+              busy={false}
+              onAuth={(tok, prof) => {
+                setAuthToken(tok);
+                setProfile(prof);
+                postTabSync({ type: "harbor-updated", accountId: prof.accountId, ts: Date.now() });
+              }}
+              onProfileChange={nextProf => {
+                setProfile(nextProf);
+                postTabSync({
+                  type: "harbor-updated",
+                  accountId: nextProf.accountId,
+                  ts: Date.now(),
+                });
+              }}
+              onLogout={logout}
+              onSetSail={() => openSeaTab(true)}
+            />
+          </Suspense>
+        </main>
+        <footer>Seebataillon · Private sea trial</footer>
+      </>
+    );
+  }
+
+  // ---- TAB 2: FULL-SCREEN SEA CHART (/play) ----
   const lockedParsed = own?.targetId ? parseTargetId(own.targetId) : null;
   let lockedTarget: {
     id: string;
@@ -771,622 +941,192 @@ export function App() {
   ].sort((a, b) => a.dist - b.dist);
 
   return (
-    <>
-      <a className="skip-link" href="#main">
-        Skip to main content
-      </a>
-      <header className="masthead">
-        <div className="identity">
-          <img src="/flag.svg" width="32" height="32" alt="" />
-          <h1>Seebataillon</h1>
+    <div className="sea-fullscreen-shell">
+      {/* Slim 34px Top HUD Strip (Live Money + Coordinate Pill + Quick Gameplay Controls) */}
+      <header className="sea-topbar" aria-label="Sea Chart status bar">
+        <div className="sea-topbar-money">
+          <span id="own-loot" className="topbar-chip topbar-money">
+            {own ? (
+              <>
+                <strong id="own-gold-top">{own.gold}g</strong>
+                <span aria-hidden="true"> · </span>
+                <strong id="own-doubloons-top" className="money-db">
+                  {own.doubloons} Db
+                </strong>
+                <span className="topbar-xp"> · {own.xp} XP</span>
+              </>
+            ) : profile ? (
+              <>
+                <strong id="own-gold-top">{profile.gold}g</strong>
+                <span aria-hidden="true"> · </span>
+                <strong id="own-doubloons-top" className="money-db">
+                  {profile.doubloons} Db
+                </strong>
+              </>
+            ) : (
+              "Guest Voyage"
+            )}
+          </span>
+          {own && (
+            <>
+              <span className="topbar-chip" title="Boarding Marines">
+                Marines <strong id="own-marines">{own.marines}</strong>
+              </span>
+              <span className="topbar-chip" title="Salvage Keys">
+                Keys <strong id="own-keys">{own.salvageKeys}</strong>
+              </span>
+              <span className="topbar-chip" title="Victories">
+                Kills <strong id="own-kills">{own.kills}</strong>
+              </span>
+            </>
+          )}
+          <span id="zone-status" className="topbar-chip topbar-zone">
+            {!own
+              ? "—"
+              : safeHarbor
+                ? `Safe Harbor · ${safeHarbor.name}`
+                : `Open Sea · ${activeMap.name}`}
+          </span>
         </div>
-        <nav className="top-nav" aria-label="Primary views">
+
+        <div className="sea-topbar-center chart-heading">
+          <span id="sea-coord-badge" ref={coordBadgeRef} className="coord-pill">
+            {activeMap.code} · --
+          </span>
+          <span id="sector-code" className="topbar-sector">
+            Sector {activeMap.code}
+          </span>
+          <h1 id="sea-heading" className="topbar-map-name">
+            {activeMap.name}
+          </h1>
+          <span className="sr-only">
+            {activeMap.islands[0]
+              ? `${activeMap.islands[0].name} safe harbor · ${activeMap.region}`
+              : `No Safe Harbor · ${activeMap.region}`}
+          </span>
+          <span
+            id="pvp-badge"
+            className={activeMap.pvpMode === "full" ? "pvp-badge pvp-full" : "pvp-badge"}
+          >
+            {activeMap.pvpMode === "full" ? "Contested · Full PvP" : "Coastal PvE"}
+          </span>
+          {activeMap.territory && (
+            <span id="territory-status" className="territory-badge">
+              {territoryStatus.progress > 0 && territoryStatus.contenderTag
+                ? `Capturing [${territoryStatus.contenderTag}] ${Math.round(territoryStatus.progress * 100)}%`
+                : territoryStatus.ownerTag
+                  ? `Beacon: [${territoryStatus.ownerTag}]`
+                  : "Beacon: Unclaimed"}
+            </span>
+          )}
+        </div>
+
+        <div className="sea-topbar-actions">
           <button
             type="button"
-            className={view === "sea" ? "nav-active" : undefined}
-            onClick={() => setView("sea")}
+            id="drawer-toggle"
+            className={drawerOpen ? "topbar-btn topbar-btn--active" : "topbar-btn"}
+            aria-expanded={drawerOpen}
+            aria-controls="tactical-drawer"
+            onClick={() => setDrawerOpen(prev => !prev)}
           >
-            Sea Chart
-          </button>
-          <button
-            type="button"
-            className={view === "harbor" ? "nav-active" : undefined}
-            onClick={() => {
-              if (authToken) void refreshProfile(authToken);
-              setView("harbor");
-            }}
-          >
-            {profile
-              ? `Harbor Portal (${profile.captainName}${profile.unreadMessages > 0 ? ` · ${profile.unreadMessages} Mail` : ""})`
-              : "Harbor Portal"}
+            Chart Tools
           </button>
           <button
             type="button"
             id="audio-toggle"
+            className="topbar-btn"
             aria-pressed={muted}
             onClick={handleToggleAudio}
           >
             {muted ? "Sound: Muted" : "Sound: On"}
           </button>
-        </nav>
-        <p className="connection" role="status">
-          {phase === "idle"
-            ? "Not connected"
-            : phase === "joining"
-              ? "Joining the sea…"
-              : phase === "leaving"
-                ? "Leaving the sea…"
-                : `Connected · ${captains.length} / ${SEA.maxPlayers} captains`}
-        </p>
+          <span className="topbar-status" role="status">
+            {phase === "idle"
+              ? "Not connected"
+              : phase === "joining"
+                ? "Joining the sea…"
+                : phase === "leaving"
+                  ? "Leaving the sea…"
+                  : `Connected · ${captains.length} / ${SEA.maxPlayers} captains`}
+          </span>
+          {connected && profile ? (
+            <>
+              <button type="button" className="topbar-btn" onClick={openPortalTab}>
+                Harbor Tab
+              </button>
+              <button type="button" className="topbar-btn" onClick={() => void leave(true)}>
+                Return to Harbor
+              </button>
+            </>
+          ) : connected ? (
+            <button type="button" className="topbar-btn" onClick={() => void leave(false)}>
+              Leave sea
+            </button>
+          ) : null}
+        </div>
       </header>
-      <main id="main">
-        {view === "harbor" ? (
-          <Suspense
-            fallback={
-              <section className="harbor-panel">
-                <p>Loading Harbor…</p>
-              </section>
-            }
+
+      <main className="sea-fullscreen-main">
+        {announcement && (
+          <div
+            id="sector-announcement"
+            className={`sector-announcement sector-${announcement.kind} sea-floating-announcement`}
+            role="status"
           >
-            <HarborPortal
-              profile={profile}
-              token={authToken}
-              busy={phase !== "idle"}
-              onAuth={(tok, prof) => {
-                setAuthToken(tok);
-                setProfile(prof);
-              }}
-              onProfileChange={setProfile}
-              onLogout={logout}
-              onSetSail={() => {
-                if (authToken && profile) {
-                  void launchSea({ token: authToken }, profile.currentMapId ?? "1-1");
+            <span>{announcement.message}</span>
+            <button
+              type="button"
+              className="announce-dismiss"
+              onClick={() => setAnnouncement(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {error && connected && (
+          <p className="sea-floating-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <SeaChart
+          room={room}
+          combatEvents={combatEvents}
+          lockedTarget={
+            lockedTarget
+              ? {
+                  name: lockedTarget.name,
+                  hp: lockedTarget.hp,
+                  maxHp: lockedTarget.maxHp,
+                  kind: lockedTarget.kind,
                 }
-              }}
-            />
-          </Suspense>
-        ) : (
-          <>
-            <section className="session-bar" aria-label="Captain session">
-              <form onSubmit={join} className="flex flex-wrap items-end gap-3">
-                {profile && !connected ? (
-                  <div className="signed-banner">
-                    <strong>{profile.captainName}</strong>
-                    <span>
-                      Rank {profile.rank} ({rankTitle(profile.rank)}) · {profile.gold}g · Saved
-                      Harbor account
-                    </span>
-                  </div>
-                ) : (
-                  <label htmlFor="captain-name">
-                    Captain name
-                    <input
-                      id="captain-name"
-                      value={profile ? profile.captainName : name}
-                      onChange={event => setName(event.target.value)}
-                      minLength={2}
-                      maxLength={20}
-                      required
-                      autoComplete="nickname"
-                      placeholder="e.g. Ada"
-                      disabled={phase !== "idle" || Boolean(profile)}
-                    />
-                  </label>
-                )}
-                {!connected ? (
-                  <button type="submit" disabled={phase !== "idle"}>
-                    {phase === "joining"
-                      ? "Joining…"
-                      : phase === "leaving"
-                        ? "Leaving…"
-                        : "Set sail"}
+              : null
+          }
+          viewportRectRef={minimapViewportRef}
+          coordBadgeRef={coordBadgeRef}
+          onSelectAmmo={setAmmo}
+          leftDrawerOverlay={
+            drawerOpen ? (
+              <aside id="tactical-drawer" className="tactical-drawer" aria-label="Chart tools">
+                <div className="drawer-header">
+                  <strong>Chart Tools</strong>
+                  <button type="button" onClick={() => setDrawerOpen(false)}>
+                    Close
                   </button>
-                ) : profile ? (
-                  <>
-                    <button type="button" onClick={() => void leave(true)}>
-                      Return to Harbor
-                    </button>
-                    <button type="button" className="btn-secondary" onClick={() => void leave(false)}>
-                      Leave sea
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" onClick={() => void leave(false)}>
-                    Leave sea
-                  </button>
-                )}
-              </form>
-              <p>
-                {profile
-                  ? "Authenticated voyage · Gold, XP, ammo, sector, and contract progress save automatically."
-                  : "Guest voyage · Your ship leaves with you. Sign in via Harbor Portal to save progress."}
-              </p>
-              <p className="error" role="alert">
-                {error}
-              </p>
-            </section>
-            <div className="sea-layout">
-              <section className="chart-frame" aria-labelledby="sea-heading">
-                <div className="chart-heading">
-                  <div>
-                    <h2 id="sea-heading">{activeMap.name}</h2>
-                    <p>
-                      {activeMap.islands[0]
-                        ? `${activeMap.islands[0].name} safe harbor · ${activeMap.region}`
-                        : `No Safe Harbor · ${activeMap.region}`}
-                    </p>
-                  </div>
-                  <div className="chart-badges">
-                    <span
-                      id="pvp-badge"
-                      className={activeMap.pvpMode === "full" ? "pvp-badge pvp-full" : "pvp-badge"}
-                    >
-                      {activeMap.pvpMode === "full" ? "Contested · Full PvP" : "Coastal PvE"}
-                    </span>
-                    {activeMap.territory && (
-                      <span id="territory-status" className="territory-badge">
-                        {territoryStatus.progress > 0 && territoryStatus.contenderTag
-                          ? `Capturing [${territoryStatus.contenderTag}] ${Math.round(territoryStatus.progress * 100)}%`
-                          : territoryStatus.ownerTag
-                            ? `Beacon: [${territoryStatus.ownerTag}]`
-                            : "Beacon: Unclaimed"}
-                      </span>
-                    )}
-                    <span id="sector-code">Sector {activeMap.code}</span>
-                  </div>
                 </div>
-                {announcement && (
-                  <div
-                    id="sector-announcement"
-                    className={`sector-announcement sector-${announcement.kind}`}
-                    role="status"
-                  >
-                    <span>{announcement.message}</span>
-                    <button
-                      type="button"
-                      className="announce-dismiss"
-                      onClick={() => setAnnouncement(null)}
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                )}
-                <SeaChart
-                  room={room}
-                  combatEvents={combatEvents}
-                  lockedTarget={
-                    lockedTarget
-                      ? {
-                          name: lockedTarget.name,
-                          hp: lockedTarget.hp,
-                          maxHp: lockedTarget.maxHp,
-                          kind: lockedTarget.kind,
-                        }
-                      : null
-                  }
-                  viewportRectRef={minimapViewportRef}
-                  onSelectAmmo={setAmmo}
-                  topRightOverlay={
-                    <Minimap
-                      mapDef={activeMap}
-                      captains={captains}
-                      contacts={minimapContacts}
-                      ownId={own?.id}
-                      disabled={!connected}
-                      onMove={move}
-                      viewportRectRef={minimapViewportRef}
-                      compact
-                    />
-                  }
-                  bottomCenterOverlay={
-                    connected && own ? (
-                      <div className="command-dock" aria-label="Target and weapon controls">
-                        <div className="dock-top-row">
-                          <div className="dock-own-status">
-                            {own.maxVp > 0 && (
-                              <div className="dock-vp-wrap">
-                                <div className="dock-hp-line">
-                                  <span className="dock-hp-label">VP</span>
-                                  <strong id="own-vp">
-                                    {Math.round(own.vp)} / {Math.round(own.maxVp)} VP
-                                  </strong>
-                                </div>
-                                <div className="hp-track vp-track" aria-hidden="true">
-                                  <div
-                                    className="hp-fill hp-vp"
-                                    style={{
-                                      width: `${Math.max(0, Math.min(100, (own.vp / Math.max(1, own.maxVp)) * 100))}%`,
-                                    }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                            <div className="dock-hp-line">
-                              <span className="dock-hp-label">
-                                HP
-                                {ownDamageStage !== "normal" && (
-                                  <span
-                                    id="hull-stage-badge"
-                                    className={`hull-stage-badge hull-${ownDamageStage}`}
-                                  >
-                                    {ownDamageStage === "demasted" ? "Demasted" : "Damaged"}
-                                  </span>
-                                )}
-                              </span>
-                              <strong id="own-hp">
-                                {Math.round(own.hp)} / {Math.round(own.maxHp)} HP
-                              </strong>
-                            </div>
-                            <div className="hp-track" aria-hidden="true">
-                              <div
-                                className="hp-fill hp-own"
-                                style={{
-                                  width: `${Math.max(0, Math.min(100, (own.hp / Math.max(1, own.maxHp)) * 100))}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                          <div className="dock-target-summary">
-                            {lockedTarget ? (
-                              <>
-                                <div className="target-line">
-                                  <strong id="locked-target-name">{lockedTarget.name}</strong>
-                                  <span className="target-meta" id="locked-target-hp">
-                                    {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)}{" "}
-                                    HP
-                                  </span>
-                                </div>
-                                <span className="target-status" id="target-status">
-                                  {targetStatus}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="target-status" id="target-status">
-                                No target locked. Select a ship or sea monster to engage.
-                              </span>
-                            )}
-                          </div>
-                          <div className="combat-actions">
-                            <button
-                              type="button"
-                              className={own.combatMode === "cannon" ? "btn-active" : undefined}
-                              disabled={!lockedTarget || lockedTarget.kind === "monster"}
-                              onClick={() =>
-                                setCombatMode(own.combatMode === "cannon" ? "none" : "cannon")
-                              }
-                            >
-                              {renderQuickbarIcon("cannon")}
-                              <span>
-                                {own.combatMode === "cannon" ? "Stop Cannons" : "Fire Cannons"}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className={
-                                own.combatMode === "harpoon" ? "btn-active-harpoon" : undefined
-                              }
-                              disabled={!lockedTarget || lockedTarget.kind !== "monster"}
-                              onClick={() =>
-                                setCombatMode(own.combatMode === "harpoon" ? "none" : "harpoon")
-                              }
-                            >
-                              {renderQuickbarIcon("barbed_harpoon")}
-                              <span>
-                                {own.combatMode === "harpoon" ? "Stop Harpoons" : "Launch Harpoons"}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              id="board-btn"
-                              disabled={!canBoardNow}
-                              onClick={boardTarget}
-                            >
-                              {renderQuickbarIcon("board")}
-                              <span>Board Ship</span>
-                            </button>
-                            <button
-                              type="button"
-                              id="repair-btn"
-                              className={own.repairing ? "btn-active-repair" : undefined}
-                              onClick={toggleRepair}
-                            >
-                              {renderQuickbarIcon("repair")}
-                              <span>{own.repairing ? "Repairing…" : "Repair Hull"}</span>
-                            </button>
-                            {lockedTarget && (
-                              <button type="button" onClick={() => selectTarget(null)}>
-                                Clear Target
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="ammo-quickbar" aria-label="Ammunition selection">
-                          {(
-                            [
-                              "round_shot",
-                              "chain_shot",
-                              "grapeshot",
-                              "incendiary_shot",
-                              "ap_shot",
-                            ] as AmmoTypeId[]
-                          ).map((ammoId, idx) => {
-                            const spec = AMMO_CATALOG[ammoId];
-                            const stock =
-                              ammoId === "chain_shot"
-                                ? own.chainShotCount
-                                : ammoId === "grapeshot"
-                                  ? own.grapeshotCount
-                                  : ammoId === "incendiary_shot"
-                                    ? own.incendiaryShotCount
-                                    : ammoId === "ap_shot"
-                                      ? own.apShotCount
-                                      : null;
-                            const active = own.ammoType === ammoId;
-                            const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
-                            return (
-                              <button
-                                key={ammoId}
-                                type="button"
-                                aria-label={ariaLabel}
-                                title={ariaLabel}
-                                className={active ? "qb-slot qb-active" : "qb-slot"}
-                                disabled={stock !== null && stock <= 0}
-                                onClick={() => setAmmo(ammoId)}
-                              >
-                                <span className="slot-key" aria-hidden="true">
-                                  {idx + 1}
-                                </span>
-                                <img
-                                  className="qb-art-icon"
-                                  src={AMMO_ICONS[ammoId]}
-                                  alt=""
-                                  width={22}
-                                  height={22}
-                                />
-                                <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
-                                {stock !== null && <span className="qb-count">{stock}</span>}
-                              </button>
-                            );
-                          })}
-                          {(["copper_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map(
-                            (ammoId, idx) => {
-                              const spec = AMMO_CATALOG[ammoId];
-                              const stock =
-                                ammoId === "barbed_harpoon" ? own.barbedHarpoonCount : null;
-                              const active = own.harpoonType === ammoId;
-                              const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
-                              return (
-                                <button
-                                  key={ammoId}
-                                  type="button"
-                                  aria-label={ariaLabel}
-                                  title={ariaLabel}
-                                  className={active ? "qb-slot qb-active-harpoon" : "qb-slot"}
-                                  disabled={stock !== null && stock <= 0}
-                                  onClick={() => setAmmo(ammoId)}
-                                >
-                                  <span className="slot-key" aria-hidden="true">
-                                    {idx + 6}
-                                  </span>
-                                  <img
-                                    className="qb-art-icon"
-                                    src={AMMO_ICONS[ammoId]}
-                                    alt=""
-                                    width={22}
-                                    height={22}
-                                  />
-                                  <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
-                                  {stock !== null && <span className="qb-count">{stock}</span>}
-                                </button>
-                              );
-                            },
-                          )}
-                        </div>
-                        <div className="tactical-action-bar" aria-label="Tactical action items and reserve ammo">
-                          {ACTION_ITEM_IDS.map(itemId => {
-                            const spec = ACTION_ITEM_CATALOG[itemId];
-                            const stock =
-                              itemId === "black_gunpowder"
-                                ? own.gunpowderCount
-                                : itemId === "armor_plates"
-                                  ? own.armorPlatesCount
-                                  : itemId === "swiftwind"
-                                    ? own.swiftwindCount
-                                    : itemId === "emergency_patch"
-                                      ? own.patchCount
-                                      : itemId === "dragonfire_rocket"
-                                        ? own.rocketCount
-                                        : own.mineCount;
-                            const buffKey =
-                              itemId === "black_gunpowder"
-                                ? "powder"
-                                : itemId === "armor_plates"
-                                  ? "plates"
-                                  : itemId === "swiftwind"
-                                    ? "swift"
-                                    : "";
-                            const isBuffActive =
-                              Boolean(buffKey) && own.activeBuffs.split(",").includes(buffKey);
-                            return (
-                              <button
-                                key={itemId}
-                                type="button"
-                                className={
-                                  isBuffActive ? "action-slot action-slot--active" : "action-slot"
-                                }
-                                title={spec.description}
-                                aria-label={`${spec.name} (${stock})`}
-                                disabled={stock <= 0}
-                                onClick={() => useActionItem(itemId)}
-                              >
-                                <img
-                                  className="qb-art-icon"
-                                  src={ACTION_ITEM_ICONS[itemId]}
-                                  alt=""
-                                  width={18}
-                                  height={18}
-                                />
-                                <span className="qb-label">{spec.shortLabel}</span>
-                                <span className="qb-count">{stock}</span>
-                              </button>
-                            );
-                          })}
-                          {EXTRA_QUICKBAR_AMMO.map(ammoId => {
-                            const stock =
-                              ammoId === "hollow_shot"
-                                ? own.hollowShotCount
-                                : ammoId === "frostflame_shot"
-                                  ? own.frostflameShotCount
-                                  : ammoId === "shrapnel_shot"
-                                    ? own.shrapnelShotCount
-                                    : ammoId === "wardbreaker_shot"
-                                      ? own.wardbreakerShotCount
-                                      : ammoId === "repair_shot"
-                                        ? own.repairShotCount
-                                        : ammoId === "lead_harpoon"
-                                          ? own.leadHarpoonCount
-                                          : ammoId === "iron_harpoon"
-                                            ? own.ironHarpoonCount
-                                            : own.steelHarpoonCount;
-                            if (stock <= 0) return null;
-                            const spec = AMMO_CATALOG[ammoId];
-                            const active =
-                              spec.kind === "harpoon"
-                                ? own.harpoonType === ammoId
-                                : own.ammoType === ammoId;
-                            return (
-                              <button
-                                key={ammoId}
-                                type="button"
-                                aria-label={`${spec.name} (${stock})`}
-                                title={spec.name}
-                                className={active ? "action-slot action-slot--active" : "action-slot"}
-                                onClick={() => setAmmo(ammoId)}
-                              >
-                                <img
-                                  className="qb-art-icon"
-                                  src={AMMO_ICONS[ammoId]}
-                                  alt=""
-                                  width={18}
-                                  height={18}
-                                />
-                                <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
-                                <span className="qb-count">{stock}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ) : undefined
-                  }
-                  bottomRightOverlay={
-                    connected ? (
-                      <section id="chat-panel" className="chat-overlay" aria-labelledby="chat-heading">
-                        <h2 id="chat-heading" className="chat-overlay-title">
-                          Sea Radio
-                        </h2>
-                        <ul id="chat-messages" className="chat-messages" aria-live="polite">
-                          {chatMessages.length === 0 ? (
-                            <li className="chat-empty">Channel quiet. Hail nearby captains.</li>
-                          ) : (
-                            chatMessages.map(msg => (
-                              <li key={msg.id} className="chat-line">
-                                <span className={`chat-ch chat-${msg.channel}`}>
-                                  {msg.channel === "global" ? "Global" : msg.mapCode}
-                                </span>{" "}
-                                <strong>
-                                  {msg.guildTag ? `[${msg.guildTag}] ` : ""}
-                                  {msg.senderName}:
-                                </strong>{" "}
-                                <span>{msg.text}</span>
-                              </li>
-                            ))
-                          )}
-                        </ul>
-                        <form className="chat-form" onSubmit={submitChat}>
-                          <select
-                            id="chat-channel"
-                            aria-label="Chat channel"
-                            value={chatChannel}
-                            onChange={e => setChatChannel(e.target.value as ChatChannel)}
-                          >
-                            <option value="sector">Sector</option>
-                            <option value="global">Global</option>
-                          </select>
-                          <input
-                            id="chat-input"
-                            type="text"
-                            value={chatInput}
-                            onChange={e => setChatInput(e.target.value)}
-                            maxLength={200}
-                            placeholder="Transmit signal…"
-                            aria-label="Chat message"
-                          />
-                          <button id="chat-send" type="submit">
-                            Send
-                          </button>
-                        </form>
-                      </section>
-                    ) : undefined
-                  }
-                  onMove={move}
-                  onSelectTarget={selectTarget}
-                  onSetCombatMode={setCombatMode}
-                  onBoardTarget={boardTarget}
-                  onToggleRepair={toggleRepair}
-                />
-                <div className="chart-caption">
-                  <p>
-                    Click water to sail, enemies to lock. Keys: Arrows steer · 1–7 Ammo · F Cannons
-                    · H Harpoons · B Board · R Repair.
-                  </p>
-                  <span>1600 × 1000 sea units</span>
-                </div>
-              </section>
-              <aside className="chart-table-deck" aria-label="Voyage information">
                 <section aria-labelledby="course-heading">
                   <h2 id="course-heading">Your course</h2>
                   <dl>
                     <div>
                       <dt>Captain</dt>
-                      <dd>{own?.name ?? "Awaiting your command"}</dd>
-                    </div>
-                    <div>
-                      <dt>Zone</dt>
-                      <dd id="zone-status">
-                        {!own
-                          ? "—"
-                          : safeHarbor
-                            ? `Safe Harbor · ${safeHarbor.name}`
-                            : `Open Sea · ${activeMap.name}`}
-                      </dd>
+                      <dd>{own?.name ?? "Awaiting command"}</dd>
                     </div>
                     <div>
                       <dt>Rank</dt>
                       <dd id="own-rank">{own ? `${own.rank} (${rankTitle(own.rank)})` : "—"}</dd>
                     </div>
-                    <div>
-                      <dt>Treasury · XP</dt>
-                      <dd id="own-loot">
-                        {own ? `${own.gold}g · ${own.doubloons} Db · ${own.xp} XP` : "—"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Kills</dt>
-                      <dd id="own-kills">{own ? String(own.kills) : "—"}</dd>
-                    </div>
-                    {own && (
-                      <div>
-                        <dt>Boarding Marines</dt>
-                        <dd id="own-marines">{own.marines}</dd>
-                      </div>
-                    )}
-                    {own && (
-                      <div>
-                        <dt>Salvage Keys</dt>
-                        <dd id="own-keys">{own.salvageKeys}</dd>
-                      </div>
-                    )}
                     <div>
                       <dt>Position</dt>
                       <dd>{own ? `${Math.round(own.x)}, ${Math.round(own.y)}` : "—"}</dd>
@@ -1501,7 +1241,7 @@ export function App() {
                 <section aria-labelledby="fleet-heading">
                   <h2 id="fleet-heading">Captains at sea</h2>
                   {captains.length === 0 ? (
-                    <p>No voyage in progress. Name your captain and set sail.</p>
+                    <p>No voyage in progress.</p>
                   ) : (
                     <ul id="fleet">
                       {captains.map(captain => (
@@ -1525,11 +1265,434 @@ export function App() {
                   )}
                 </section>
               </aside>
+            ) : undefined
+          }
+          topRightOverlay={
+            <Minimap
+              mapDef={activeMap}
+              captains={captains}
+              contacts={minimapContacts}
+              ownId={own?.id}
+              disabled={!connected}
+              onMove={move}
+              viewportRectRef={minimapViewportRef}
+              compact
+            />
+          }
+          bottomCenterOverlay={
+            connected && own ? (
+              <div className="command-dock" aria-label="Target and weapon controls">
+                <div className="dock-top-row">
+                  <div className="dock-own-status">
+                    {own.maxVp > 0 && (
+                      <div className="dock-vp-wrap">
+                        <div className="dock-hp-line">
+                          <span className="dock-hp-label">VP</span>
+                          <strong id="own-vp">
+                            {Math.round(own.vp)} / {Math.round(own.maxVp)} VP
+                          </strong>
+                        </div>
+                        <div className="hp-track vp-track" aria-hidden="true">
+                          <div
+                            className="hp-fill hp-vp"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, (own.vp / Math.max(1, own.maxVp)) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="dock-hp-line">
+                      <span className="dock-hp-label">
+                        HP
+                        {ownDamageStage !== "normal" && (
+                          <span
+                            id="hull-stage-badge"
+                            className={`hull-stage-badge hull-${ownDamageStage}`}
+                          >
+                            {ownDamageStage === "demasted" ? "Demasted" : "Damaged"}
+                          </span>
+                        )}
+                      </span>
+                      <strong id="own-hp">
+                        {Math.round(own.hp)} / {Math.round(own.maxHp)} HP
+                      </strong>
+                    </div>
+                    <div className="hp-track" aria-hidden="true">
+                      <div
+                        className="hp-fill hp-own"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (own.hp / Math.max(1, own.maxHp)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="dock-target-summary">
+                    {lockedTarget ? (
+                      <>
+                        <div className="target-line">
+                          <strong id="locked-target-name">{lockedTarget.name}</strong>
+                          <span className="target-meta" id="locked-target-hp">
+                            {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)} HP
+                          </span>
+                        </div>
+                        <span className="target-status" id="target-status">
+                          {targetStatus}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="target-status" id="target-status">
+                        No target locked. Select a ship or sea monster to engage.
+                      </span>
+                    )}
+                  </div>
+                  <div className="combat-actions">
+                    <button
+                      type="button"
+                      className={own.combatMode === "cannon" ? "btn-active" : undefined}
+                      disabled={!lockedTarget || lockedTarget.kind === "monster"}
+                      onClick={() =>
+                        setCombatMode(own.combatMode === "cannon" ? "none" : "cannon")
+                      }
+                    >
+                      {renderQuickbarIcon("cannon")}
+                      <span>
+                        {own.combatMode === "cannon" ? "Stop Cannons" : "Fire Cannons"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={own.combatMode === "harpoon" ? "btn-active-harpoon" : undefined}
+                      disabled={!lockedTarget || lockedTarget.kind !== "monster"}
+                      onClick={() =>
+                        setCombatMode(own.combatMode === "harpoon" ? "none" : "harpoon")
+                      }
+                    >
+                      {renderQuickbarIcon("barbed_harpoon")}
+                      <span>
+                        {own.combatMode === "harpoon" ? "Stop Harpoons" : "Launch Harpoons"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      id="board-btn"
+                      disabled={!canBoardNow}
+                      onClick={boardTarget}
+                    >
+                      {renderQuickbarIcon("board")}
+                      <span>Board Ship</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="repair-btn"
+                      className={own.repairing ? "btn-active-repair" : undefined}
+                      onClick={toggleRepair}
+                    >
+                      {renderQuickbarIcon("repair")}
+                      <span>{own.repairing ? "Repairing…" : "Repair Hull"}</span>
+                    </button>
+                    {lockedTarget && (
+                      <button type="button" onClick={() => selectTarget(null)}>
+                        Clear Target
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="ammo-quickbar" aria-label="Ammunition selection">
+                  {(
+                    [
+                      "round_shot",
+                      "chain_shot",
+                      "grapeshot",
+                      "incendiary_shot",
+                      "ap_shot",
+                    ] as AmmoTypeId[]
+                  ).map((ammoId, idx) => {
+                    const spec = AMMO_CATALOG[ammoId];
+                    const stock =
+                      ammoId === "chain_shot"
+                        ? own.chainShotCount
+                        : ammoId === "grapeshot"
+                          ? own.grapeshotCount
+                          : ammoId === "incendiary_shot"
+                            ? own.incendiaryShotCount
+                            : ammoId === "ap_shot"
+                              ? own.apShotCount
+                              : null;
+                    const active = own.ammoType === ammoId;
+                    const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
+                    return (
+                      <button
+                        key={ammoId}
+                        type="button"
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                        className={active ? "qb-slot qb-active" : "qb-slot"}
+                        disabled={stock !== null && stock <= 0}
+                        onClick={() => setAmmo(ammoId)}
+                      >
+                        <span className="slot-key" aria-hidden="true">
+                          {idx + 1}
+                        </span>
+                        <img
+                          className="qb-art-icon"
+                          src={AMMO_ICONS[ammoId]}
+                          alt=""
+                          width={22}
+                          height={22}
+                        />
+                        <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                        {stock !== null && <span className="qb-count">{stock}</span>}
+                      </button>
+                    );
+                  })}
+                  {(["copper_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map((ammoId, idx) => {
+                    const spec = AMMO_CATALOG[ammoId];
+                    const stock = ammoId === "barbed_harpoon" ? own.barbedHarpoonCount : null;
+                    const active = own.harpoonType === ammoId;
+                    const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
+                    return (
+                      <button
+                        key={ammoId}
+                        type="button"
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                        className={active ? "qb-slot qb-active-harpoon" : "qb-slot"}
+                        disabled={stock !== null && stock <= 0}
+                        onClick={() => setAmmo(ammoId)}
+                      >
+                        <span className="slot-key" aria-hidden="true">
+                          {idx + 6}
+                        </span>
+                        <img
+                          className="qb-art-icon"
+                          src={AMMO_ICONS[ammoId]}
+                          alt=""
+                          width={22}
+                          height={22}
+                        />
+                        <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                        {stock !== null && <span className="qb-count">{stock}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="tactical-action-bar"
+                  aria-label="Tactical action items and reserve ammo"
+                >
+                  {ACTION_ITEM_IDS.map(itemId => {
+                    const spec = ACTION_ITEM_CATALOG[itemId];
+                    const stock =
+                      itemId === "black_gunpowder"
+                        ? own.gunpowderCount
+                        : itemId === "armor_plates"
+                          ? own.armorPlatesCount
+                          : itemId === "swiftwind"
+                            ? own.swiftwindCount
+                            : itemId === "emergency_patch"
+                              ? own.patchCount
+                              : itemId === "dragonfire_rocket"
+                                ? own.rocketCount
+                                : own.mineCount;
+                    const buffKey =
+                      itemId === "black_gunpowder"
+                        ? "powder"
+                        : itemId === "armor_plates"
+                          ? "plates"
+                          : itemId === "swiftwind"
+                            ? "swift"
+                            : "";
+                    const isBuffActive =
+                      Boolean(buffKey) && own.activeBuffs.split(",").includes(buffKey);
+                    return (
+                      <button
+                        key={itemId}
+                        type="button"
+                        className={
+                          isBuffActive ? "action-slot action-slot--active" : "action-slot"
+                        }
+                        title={spec.description}
+                        aria-label={`${spec.name} (${stock})`}
+                        disabled={stock <= 0}
+                        onClick={() => useActionItem(itemId)}
+                      >
+                        <img
+                          className="qb-art-icon"
+                          src={ACTION_ITEM_ICONS[itemId]}
+                          alt=""
+                          width={18}
+                          height={18}
+                        />
+                        <span className="qb-label">{spec.shortLabel}</span>
+                        <span className="qb-count">{stock}</span>
+                      </button>
+                    );
+                  })}
+                  {EXTRA_QUICKBAR_AMMO.map(ammoId => {
+                    const stock =
+                      ammoId === "hollow_shot"
+                        ? own.hollowShotCount
+                        : ammoId === "frostflame_shot"
+                          ? own.frostflameShotCount
+                          : ammoId === "shrapnel_shot"
+                            ? own.shrapnelShotCount
+                            : ammoId === "wardbreaker_shot"
+                              ? own.wardbreakerShotCount
+                              : ammoId === "repair_shot"
+                                ? own.repairShotCount
+                                : ammoId === "lead_harpoon"
+                                  ? own.leadHarpoonCount
+                                  : ammoId === "iron_harpoon"
+                                    ? own.ironHarpoonCount
+                                    : own.steelHarpoonCount;
+                    if (stock <= 0) return null;
+                    const spec = AMMO_CATALOG[ammoId];
+                    const active =
+                      spec.kind === "harpoon"
+                        ? own.harpoonType === ammoId
+                        : own.ammoType === ammoId;
+                    return (
+                      <button
+                        key={ammoId}
+                        type="button"
+                        aria-label={`${spec.name} (${stock})`}
+                        title={spec.name}
+                        className={active ? "action-slot action-slot--active" : "action-slot"}
+                        onClick={() => setAmmo(ammoId)}
+                      >
+                        <img
+                          className="qb-art-icon"
+                          src={AMMO_ICONS[ammoId]}
+                          alt=""
+                          width={18}
+                          height={18}
+                        />
+                        <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                        <span className="qb-count">{stock}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : undefined
+          }
+          bottomRightOverlay={
+            connected ? (
+              <section id="chat-panel" className="chat-overlay" aria-labelledby="chat-heading">
+                <h2 id="chat-heading" className="chat-overlay-title">
+                  Sea Radio
+                </h2>
+                <ul id="chat-messages" className="chat-messages" aria-live="polite">
+                  {chatMessages.length === 0 ? (
+                    <li className="chat-empty">Channel quiet. Hail nearby captains.</li>
+                  ) : (
+                    chatMessages.map(msg => (
+                      <li key={msg.id} className="chat-line">
+                        <span className={`chat-ch chat-${msg.channel}`}>
+                          {msg.channel === "global" ? "Global" : msg.mapCode}
+                        </span>{" "}
+                        <strong>
+                          {msg.guildTag ? `[${msg.guildTag}] ` : ""}
+                          {msg.senderName}:
+                        </strong>{" "}
+                        <span>{msg.text}</span>
+                      </li>
+                    ))
+                  )}
+                </ul>
+                <form className="chat-form" onSubmit={submitChat}>
+                  <select
+                    id="chat-channel"
+                    aria-label="Chat channel"
+                    value={chatChannel}
+                    onChange={e => setChatChannel(e.target.value as ChatChannel)}
+                  >
+                    <option value="sector">Sector</option>
+                    <option value="global">Global</option>
+                  </select>
+                  <input
+                    id="chat-input"
+                    type="text"
+                    value={chatInput}
+                    onChange={e => setChatInput(e.target.value)}
+                    maxLength={200}
+                    placeholder="Transmit signal…"
+                    aria-label="Chat message"
+                  />
+                  <button id="chat-send" type="submit">
+                    Send
+                  </button>
+                </form>
+              </section>
+            ) : undefined
+          }
+          onMove={move}
+          onSelectTarget={selectTarget}
+          onSetCombatMode={setCombatMode}
+          onBoardTarget={boardTarget}
+          onToggleRepair={toggleRepair}
+        />
+
+        {/* Launch overlay shown centered over the full-screen ocean ONLY when not connected */}
+        {!connected && (
+          <div className="sea-launch-overlay" role="dialog" aria-label="Launch voyage">
+            <div className="sea-launch-card">
+              <div className="sea-launch-head">
+                <img src="/flag.svg" width="28" height="28" alt="" />
+                <h2>Seebataillon Sea Chart</h2>
+              </div>
+              <form onSubmit={join} className="sea-launch-form">
+                {profile ? (
+                  <div className="signed-banner">
+                    <strong>{profile.captainName}</strong>
+                    <span>
+                      Rank {profile.rank} ({rankTitle(profile.rank)}) · {profile.gold}g ·{" "}
+                      {profile.doubloons} Db
+                    </span>
+                  </div>
+                ) : (
+                  <label htmlFor="captain-name">
+                    Captain name
+                    <input
+                      id="captain-name"
+                      value={name}
+                      onChange={event => setName(event.target.value)}
+                      minLength={2}
+                      maxLength={20}
+                      required
+                      autoComplete="nickname"
+                      placeholder="e.g. Ada"
+                      disabled={phase !== "idle"}
+                    />
+                  </label>
+                )}
+                <div className="sea-launch-actions">
+                  <button type="submit" disabled={phase !== "idle"}>
+                    {phase === "joining"
+                      ? "Joining…"
+                      : phase === "leaving"
+                        ? "Leaving…"
+                        : "Set sail"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={openPortalTab}
+                  >
+                    Harbor Portal
+                  </button>
+                </div>
+              </form>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
             </div>
-          </>
+          </div>
         )}
       </main>
-      <footer>Seebataillon · Private sea trial</footer>
-    </>
+    </div>
   );
 }

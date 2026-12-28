@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openHarborSubmenu } from "./harborNav.ts";
+import { launchSeaTab, openHarborSubmenu } from "./harborNav.ts";
 
 test("donates to Battalion treasury, inspects Doubloon ordnance, buys Grapeshot and checks live HUD", async ({
   page,
@@ -12,7 +12,6 @@ test("donates to Battalion treasury, inspects Doubloon ordnance, buys Grapeshot 
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Harbor Portal", exact: true }).click();
   await page.getByRole("tab", { name: "Create Captain", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("treasurer_m7");
   await page.getByLabel("Captain name", { exact: true }).fill("Treasurer M7");
@@ -51,18 +50,23 @@ test("donates to Battalion treasury, inspects Doubloon ordnance, buys Grapeshot 
   await page.getByRole("button", { name: "Buy Grapeshot (20g)", exact: true }).click();
   await expect(page.locator("#harbor-summary")).toContainText("30g");
 
-  // Set sail and verify Grapeshot (25) + Doubloons readout on live Sea HUD
-  await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.locator("#own-loot")).toContainText("0 Db");
-  await expect(page.getByRole("button", { name: "Grapeshot (25)", exact: true })).toBeVisible();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: "test-results/sea-m7-ammo.png", fullPage: true });
+  // Set sail in /play tab and verify Grapeshot (25) + Doubloons readout on live Sea HUD
+  const seaPage = await launchSeaTab(page);
+  seaPage.on("pageerror", error => errors.push(`sea: ${error.message}`));
+  seaPage.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(`sea: ${message.text()}`);
+  });
+  await expect(seaPage.locator("#own-loot")).toContainText("0 Db");
+  await expect(seaPage.getByRole("button", { name: "Grapeshot (25)", exact: true })).toBeVisible();
+  await seaPage.waitForTimeout(400);
+  await seaPage.screenshot({ path: "test-results/sea-m7-ammo.png", fullPage: true });
 
   // Verify narrow mobile viewport has zero overflow
-  await page.setViewportSize({ width: 390, height: 1000 });
+  await seaPage.setViewportSize({ width: 390, height: 1000 });
   await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .poll(() => seaPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
+  await seaPage.close();
 
   expect(errors).toEqual([]);
 });

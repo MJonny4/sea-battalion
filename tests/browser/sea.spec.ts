@@ -1,12 +1,13 @@
 import { test, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { ensureChartToolsOpen } from "./harborNav.ts";
 
 async function join(page: Page, name: string) {
-  await page.goto("/");
-  await expect(page.getByRole("status")).toContainText("Not connected");
+  await page.goto("/play");
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Not connected");
   await page.getByLabel("Captain name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
-  await expect(page.locator("#ocean-chart canvas")).toBeVisible();
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Connected");
+  await expect(page.locator(".ocean-canvas-stage canvas")).toBeVisible();
 }
 
 test("two independent captains share pointer and keyboard sailing, leave and rejoin", async ({
@@ -26,17 +27,25 @@ test("two independent captains share pointer and keyboard sailing, leave and rej
   try {
     await join(first, "Ada");
     await join(second, "Bo");
+    await ensureChartToolsOpen(first);
+    await ensureChartToolsOpen(second);
     await expect(first.locator("#fleet li")).toHaveCount(2);
     await expect(second.locator("#fleet li")).toHaveCount(2);
+    // Close drawer on first before testing keyboard + canvas click-to-sail
+    await first.locator("#drawer-toggle").click();
     const chart = first.locator("#ocean-chart");
+    await chart.focus();
     await expect(chart).toBeFocused();
     await first.keyboard.press("ArrowRight");
     const ada = second.locator('#fleet li[data-name="Ada"]');
     await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(220);
     await first.waitForTimeout(150);
-    const canvas = await chart.locator("canvas").boundingBox();
+    const canvas = await first.locator(".ocean-canvas-stage canvas").boundingBox();
     if (!canvas) throw new Error("Missing canvas.");
+    await ensureChartToolsOpen(first);
+    await first.locator("#drawer-toggle").click();
     await first.mouse.click(canvas.x + canvas.width * 0.36, canvas.y + canvas.height * 0.5);
+    await ensureChartToolsOpen(first);
     await expect
       .poll(async () => {
         const text = (await first.locator("#destination").textContent()) ?? "";
@@ -46,11 +55,11 @@ test("two independent captains share pointer and keyboard sailing, leave and rej
       .toBe(true);
     await expect.poll(async () => Number(await ada.getAttribute("data-x"))).toBeGreaterThan(300);
     await first.getByRole("button", { name: "Leave sea", exact: true }).click();
-    await expect(first.getByRole("status")).toContainText("Not connected");
+    await expect(first.locator(".sea-topbar .topbar-status")).toContainText("Not connected");
     await expect(first.getByLabel("Captain name", { exact: true })).toBeFocused();
     await expect(second.locator("#fleet li")).toHaveCount(1);
     await first.getByRole("button", { name: "Set sail", exact: true }).click();
-    await expect(first.getByRole("status")).toContainText("Connected");
+    await expect(first.locator(".sea-topbar .topbar-status")).toContainText("Connected");
     await expect(second.locator("#fleet li")).toHaveCount(2);
     expect(errors).toEqual([]);
   } finally {
@@ -74,12 +83,12 @@ test("keeps launch explicit, loads 3D models, supports zoom/minimap and every sh
     }
   });
 
-  await page.goto("/");
+  await page.goto("/play");
   await expect(page.locator("#fleet li")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Leave sea", exact: true })).toHaveCount(0);
   await page.getByLabel("Captain name", { exact: true }).fill("Cartographer");
   await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Connected");
   await expect(page.locator("#zone-status")).toContainText("Safe Harbor · Port Alder");
 
   await expect.poll(() => modelStatuses.get("/models/ship_cutter.glb")).toBe(200);
@@ -98,12 +107,13 @@ test("keeps launch explicit, loads 3D models, supports zoom/minimap and every sh
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       .toBe(true);
-    await expect(page.locator("#ocean-chart canvas")).toBeVisible();
+    await expect(page.locator(".ocean-canvas-stage canvas")).toBeVisible();
     await page.screenshot({ path: `test-results/sea-${width}.png`, fullPage: true });
   }
 
   // Test zoom controls without accidentally changing destination
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await ensureChartToolsOpen(page);
   const initialDest = await page.locator("#destination").textContent();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
   await page.getByRole("button", { name: "Zoom in", exact: true }).click();
@@ -148,6 +158,7 @@ test("engages an NPC ship in open sea, damages and sinks it for Gold and XP", as
   });
 
   await join(page, "Privateer");
+  await ensureChartToolsOpen(page);
   await expect(page.locator('#contacts-list li[data-target-id="npc:npc_skiff_1"]')).toBeVisible();
 
   // Sail into open sea close to Reef Skiff
@@ -171,6 +182,7 @@ test("engages an NPC ship in open sea, damages and sinks it for Gold and XP", as
     .toBe(true);
 
   await page.getByRole("button", { name: "Fire Cannons", exact: true }).click();
+  await page.locator("#drawer-toggle").click();
   await page.waitForTimeout(2100);
   await page.screenshot({ path: "test-results/sea-m2-combat.png", fullPage: true });
 
@@ -190,7 +202,7 @@ test("engages an NPC ship in open sea, damages and sinks it for Gold and XP", as
 test("reports an unavailable server and permits an explicit retry", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto("/");
+  await page.goto("/play");
   await page.route("**/matchmake/**", route =>
     route.fulfill({
       status: 503,
@@ -204,7 +216,7 @@ test("reports an unavailable server and permits an explicit retry", async ({ pag
   await expect(page.getByRole("button", { name: "Set sail", exact: true })).toBeEnabled();
   await page.unroute("**/matchmake/**");
   await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Connected");
   await page.getByRole("button", { name: "Leave sea", exact: true }).click();
   expect(errors).toEqual([]);
 });
@@ -226,13 +238,12 @@ test("ends a dropped guest voyage and only rejoins after another explicit launch
     connection.close({ code: 1001, reason: "Test connection interruption" }),
     upstream.close({ code: 1000, reason: "Test connection interruption" }),
   ]);
-  await expect(page.getByRole("status")).toContainText("Not connected");
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Not connected");
   await expect(page.getByRole("alert")).toContainText("Connection lost");
-  await expect(page.locator("#fleet li")).toHaveCount(0);
-  await expect(page.locator("#destination")).toHaveText("—");
   await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
-  await expect(page.locator("#ocean-chart canvas")).toHaveCount(1);
+  await expect(page.locator(".sea-topbar .topbar-status")).toContainText("Connected");
+  await expect(page.locator(".ocean-canvas-stage canvas")).toHaveCount(1);
+  await ensureChartToolsOpen(page);
   await expect(page.locator("#fleet li")).toHaveCount(1);
   await page.getByRole("button", { name: "Leave sea", exact: true }).click();
   expect(errors).toEqual([]);

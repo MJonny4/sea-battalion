@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openHarborSubmenu } from "./harborNav.ts";
+import { ensureChartToolsOpen, launchSeaTab, openHarborSubmenu } from "./harborNav.ts";
 
 test("places Harbor Auction bid and loads all 5 new endgame Blender .glb models", async ({
   page,
@@ -25,7 +25,6 @@ test("places Harbor Auction bid and loads all 5 new endgame Blender .glb models"
     expect(res.status(), `Expected 200 for /models/${model}`).toBe(200);
   }
 
-  await page.getByRole("button", { name: "Harbor Portal", exact: true }).click();
   await page.getByRole("tab", { name: "Create Captain", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("bidder_m7");
   await page.getByLabel("Captain name", { exact: true }).fill("Bidder M7");
@@ -53,20 +52,29 @@ test("places Harbor Auction bid and loads all 5 new endgame Blender .glb models"
   await page.screenshot({ path: "test-results/harbor-m7-auction.png", fullPage: true });
 
   // Sail through to 2/2 (Frosthelm Anchorage + Abyssal Octopod) and 3/1 (Frostback Leviathan)
-  await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await page.locator('#portals-list li[data-portal-id="gate_1_1_east"] button').click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 1/2", { timeout: 15_000 });
-  await page.locator('#portals-list li[data-portal-id="gate_1_2_south"] button').click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 2/1", { timeout: 15_000 });
-  await page.locator('#portals-list li[data-portal-id="gate_2_1_east"] button').click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 2/2", { timeout: 15_000 });
-  await page.waitForTimeout(900);
-  await page.screenshot({ path: "test-results/sea-m7-frosthelm.png", fullPage: true });
+  const seaPage = await launchSeaTab(page);
+  seaPage.on("pageerror", error => errors.push(`sea: ${error.message}`));
+  seaPage.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(`sea: ${message.text()}`);
+  });
+  await ensureChartToolsOpen(seaPage);
+  await seaPage.locator('#portals-list li[data-portal-id="gate_1_1_east"] button').click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 1/2", { timeout: 15_000 });
+  await seaPage.locator('#portals-list li[data-portal-id="gate_1_2_south"] button').click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 2/1", { timeout: 15_000 });
+  await seaPage.locator('#portals-list li[data-portal-id="gate_2_1_east"] button').click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 2/2", { timeout: 15_000 });
+  await seaPage.locator("#drawer-toggle").click();
+  await seaPage.waitForTimeout(900);
+  await seaPage.screenshot({ path: "test-results/sea-m7-frosthelm.png", fullPage: true });
 
-  await page.locator('#portals-list li[data-portal-id="gate_2_2_east"] button').click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 3/1", { timeout: 18_000 });
-  await page.waitForTimeout(900);
-  await page.screenshot({ path: "test-results/sea-m7-cauldron.png", fullPage: true });
+  await ensureChartToolsOpen(seaPage);
+  await seaPage.locator('#portals-list li[data-portal-id="gate_2_2_east"] button').click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 3/1", { timeout: 18_000 });
+  await seaPage.locator("#drawer-toggle").click();
+  await seaPage.waitForTimeout(900);
+  await seaPage.screenshot({ path: "test-results/sea-m7-cauldron.png", fullPage: true });
+  await seaPage.close();
 
   expect(errors).toEqual([]);
 });

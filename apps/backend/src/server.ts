@@ -4,6 +4,7 @@ import express from "express";
 import { fileURLToPath } from "node:url";
 import { GameStore } from "./db.ts";
 import { createHarborRouter, type HarborRouterOptions } from "./harborRoutes.ts";
+import { LiveAccountBridge } from "./liveSync.ts";
 import { SeaRoom } from "./SeaRoom.ts";
 
 export interface GameServerOptions {
@@ -16,6 +17,9 @@ export interface GameServerOptions {
 
 export function createGameServer(options: GameServerOptions = {}) {
   const store = new GameStore(options.dbPath, { auctionRoundMs: options.auctionRoundMs });
+  const liveBridge = new LiveAccountBridge();
+  const clientDistDir = fileURLToPath(new URL("../../game/dist/", import.meta.url));
+  const clientIndexHtml = fileURLToPath(new URL("../../game/dist/index.html", import.meta.url));
 
   const server = new Server({
     transport: new WebSocketTransport({ maxPayload: 1024 }),
@@ -36,34 +40,40 @@ export function createGameServer(options: GameServerOptions = {}) {
       app.get("/healthz", (_request, response) =>
         response.set("Cache-Control", "no-store").json({ status: "ok" }),
       );
-      app.use("/api", createHarborRouter(store, { rateLimit: options.rateLimit }));
-      app.use(express.static(fileURLToPath(new URL("../../game/dist/", import.meta.url))));
+      app.use("/api", createHarborRouter(store, { rateLimit: options.rateLimit, liveBridge }));
+      app.use(express.static(clientDistDir));
+      app.get("/play", (_request, response) => response.sendFile(clientIndexHtml));
     },
   });
 
   server.define("sea", SeaRoom, {
     store,
+    liveBridge,
     mapId: "1-1",
     admiralKillsRequired: options.admiralKillsRequired,
   });
   server.define("sea_1-2", SeaRoom, {
     store,
+    liveBridge,
     mapId: "1-2",
     admiralKillsRequired: options.admiralKillsRequired,
   });
   server.define("sea_2-1", SeaRoom, {
     store,
+    liveBridge,
     mapId: "2-1",
     eventBossDelayMs: options.eventBossDelayMs,
     admiralKillsRequired: options.admiralKillsRequired,
   });
   server.define("sea_2-2", SeaRoom, {
     store,
+    liveBridge,
     mapId: "2-2",
     admiralKillsRequired: options.admiralKillsRequired,
   });
   server.define("sea_3-1", SeaRoom, {
     store,
+    liveBridge,
     mapId: "3-1",
     eventBossDelayMs: options.eventBossDelayMs,
     admiralKillsRequired: options.admiralKillsRequired,

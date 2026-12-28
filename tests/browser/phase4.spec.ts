@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openHarborSubmenu } from "./harborNav.ts";
+import { launchSeaTab, openHarborSubmenu } from "./harborNav.ts";
 
 test("explores Phase 4 Castles, Ship Gems, Boarding Gear, Action Items and Sea Chart Action Bar", async ({
   page,
@@ -12,7 +12,6 @@ test("explores Phase 4 Castles, Ship Gems, Boarding Gear, Action Items and Sea C
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Harbor Portal", exact: true }).click();
   await page.getByRole("tab", { name: "Create Captain", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("phase4_e2e");
   await page.getByLabel("Captain name", { exact: true }).fill("Captain P4");
@@ -72,18 +71,22 @@ test("explores Phase 4 Castles, Ship Gems, Boarding Gear, Action Items and Sea C
   await page.getByRole("button", { name: "Buy Powder (25g)", exact: true }).click();
   await expect(page.getByText("Stocked 5x Black Gunpowder.")).toBeVisible();
 
-  // Launch Sea Chart and verify Tactical Action Bar shows Black Gunpowder (5)
-  await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Connected");
-  await expect(page.getByRole("button", { name: "Black Gunpowder (5)", exact: true })).toBeEnabled();
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: "test-results/sea-p4-dock.png", fullPage: true });
+  // Launch dedicated Sea Chart tab (/play) and verify Tactical Action Bar shows Black Gunpowder (5)
+  const seaPage = await launchSeaTab(page);
+  seaPage.on("pageerror", error => errors.push(`sea: ${error.message}`));
+  seaPage.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(`sea: ${message.text()}`);
+  });
+  await expect(seaPage.getByRole("button", { name: "Black Gunpowder (5)", exact: true })).toBeEnabled();
+  await seaPage.waitForTimeout(350);
+  await seaPage.screenshot({ path: "test-results/sea-p4-dock.png", fullPage: true });
 
   // Check zero horizontal overflow on 390px mobile
-  await page.setViewportSize({ width: 390, height: 1000 });
+  await seaPage.setViewportSize({ width: 390, height: 1000 });
   await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .poll(() => seaPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
+  await seaPage.close();
 
   expect(errors).toEqual([]);
 });

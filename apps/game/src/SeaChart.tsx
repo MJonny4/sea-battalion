@@ -524,15 +524,25 @@ const HOTKEY_AMMO: readonly AmmoTypeId[] = [
   "copper_harpoon",
   "barbed_harpoon",
 ];
-const RULER_COLS = ["01", "02", "03", "04", "05", "06", "07", "08"] as const;
-const RULER_ROWS = ["AA", "AB", "AC", "AD", "AE"] as const;
+const RULER_CELL_SIZE = 50;
+
+function formatRowLabel(index: number): string {
+  const clamped = Math.max(0, Math.min(25, index));
+  return `A${String.fromCharCode(65 + clamped)}`;
+}
+
+function formatColLabel(index: number): string {
+  return String(Math.max(1, index + 1)).padStart(2, "0");
+}
 
 export function SeaChart({
   room,
   combatEvents,
   lockedTarget,
   viewportRectRef,
+  coordBadgeRef,
   onSelectAmmo,
+  leftDrawerOverlay,
   topRightOverlay,
   bottomCenterOverlay,
   bottomRightOverlay,
@@ -546,7 +556,9 @@ export function SeaChart({
   combatEvents: RefObject<CombatEvent[]>;
   lockedTarget?: LockedTargetBadge | null;
   viewportRectRef?: RefObject<SVGRectElement | null>;
+  coordBadgeRef?: RefObject<HTMLSpanElement | null>;
   onSelectAmmo?: (ammoType: AmmoTypeId) => void;
+  leftDrawerOverlay?: ReactNode;
   topRightOverlay?: ReactNode;
   bottomCenterOverlay?: ReactNode;
   bottomRightOverlay?: ReactNode;
@@ -558,8 +570,12 @@ export function SeaChart({
 }) {
   const chartRef = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const topRulerRef = useRef<HTMLCanvasElement>(null);
+  const leftRulerRef = useRef<HTMLCanvasElement>(null);
   const viewportRefHolder = useRef(viewportRectRef);
   viewportRefHolder.current = viewportRectRef;
+  const coordBadgeRefHolder = useRef(coordBadgeRef);
+  coordBadgeRefHolder.current = coordBadgeRef;
   const lastKey = useRef(0);
   const targetZoomRef = useRef(MIN_ZOOM);
   const [ready, setReady] = useState(false);
@@ -2102,6 +2118,8 @@ export function SeaChart({
 
     let lastTime = performance.now();
     let elapsed = 0;
+    let lastRulerKey = "";
+    let lastCoordBadge = "";
 
     renderer.setAnimationLoop(now => {
       const delta = Math.min(Math.max((now - lastTime) / 1000, 0), 0.1);
@@ -2877,16 +2895,136 @@ export function SeaChart({
       if (projectionChanged) camera.updateProjectionMatrix();
 
       // Update live camera-viewport rectangle inside the Minimap (zero React re-renders)
+      const visW = (baseHalfW * 2) / camera.zoom;
+      const visH = (baseHalfH * 2) / camera.zoom / sinTheta;
+      const minVisX = focusX - visW / 2;
+      const maxVisX = focusX + visW / 2;
+      const minVisZ = focusZ - visH / 2;
+      const maxVisZ = focusZ + visH / 2;
+
       const rectEl = viewportRefHolder.current?.current;
       if (rectEl) {
-        const visW = Math.min(SEA.width, (baseHalfW * 2) / camera.zoom);
-        const visH = Math.min(SEA.height, (baseHalfH * 2) / camera.zoom / sinTheta);
-        const vx = Math.max(0, Math.min(SEA.width - visW, focusX - visW / 2));
-        const vz = Math.max(0, Math.min(SEA.height - visH, focusZ - visH / 2));
+        const clampedW = Math.min(SEA.width, visW);
+        const clampedH = Math.min(SEA.height, visH);
+        const vx = Math.max(0, Math.min(SEA.width - clampedW, focusX - clampedW / 2));
+        const vz = Math.max(0, Math.min(SEA.height - clampedH, focusZ - clampedH / 2));
         rectEl.setAttribute("x", vx.toFixed(1));
         rectEl.setAttribute("y", vz.toFixed(1));
-        rectEl.setAttribute("width", visW.toFixed(1));
-        rectEl.setAttribute("height", visH.toFixed(1));
+        rectEl.setAttribute("width", clampedW.toFixed(1));
+        rectEl.setAttribute("height", clampedH.toFixed(1));
+      }
+
+      // Update live 2D-canvas Top & Left coordinate border rulers (zero React re-renders)
+      const ownCol = hasOwn
+        ? Math.max(0, Math.min(Math.floor(SEA.width / RULER_CELL_SIZE) - 1, Math.floor(ownX / RULER_CELL_SIZE)))
+        : -1;
+      const ownRow = hasOwn
+        ? Math.max(0, Math.min(Math.floor(SEA.height / RULER_CELL_SIZE) - 1, Math.floor(ownZ / RULER_CELL_SIZE)))
+        : -1;
+      const topCanvas = topRulerRef.current;
+      const leftCanvas = leftRulerRef.current;
+      const topW = topCanvas?.clientWidth ?? 0;
+      const topH = topCanvas?.clientHeight ?? 0;
+      const leftW = leftCanvas?.clientWidth ?? 0;
+      const leftH = leftCanvas?.clientHeight ?? 0;
+      const rulerKey = `${Math.round(minVisX * 2)}:${Math.round(maxVisX * 2)}:${Math.round(minVisZ * 2)}:${Math.round(maxVisZ * 2)}:${ownCol}:${ownRow}:${topW}:${leftH}`;
+      if (rulerKey !== lastRulerKey && topCanvas && leftCanvas && topW > 0 && leftH > 0) {
+        lastRulerKey = rulerKey;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        if (topCanvas.width !== Math.round(topW * dpr) || topCanvas.height !== Math.round(topH * dpr)) {
+          topCanvas.width = Math.round(topW * dpr);
+          topCanvas.height = Math.round(topH * dpr);
+        }
+        const tctx = topCanvas.getContext("2d");
+        if (tctx) {
+          tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          tctx.fillStyle = "#16110d";
+          tctx.fillRect(0, 0, topW, topH);
+          const firstCol = Math.max(0, Math.floor(minVisX / RULER_CELL_SIZE));
+          const lastCol = Math.min(
+            Math.floor(SEA.width / RULER_CELL_SIZE) - 1,
+            Math.ceil(maxVisX / RULER_CELL_SIZE),
+          );
+          const pxPerCol = (RULER_CELL_SIZE / visW) * topW;
+          const step = pxPerCol < 28 ? 2 : 1;
+          tctx.font = "600 10px 'Public Sans', system-ui, sans-serif";
+          tctx.textAlign = "center";
+          tctx.textBaseline = "middle";
+          for (let c = firstCol; c <= lastCol; c++) {
+            const x0 = ((c * RULER_CELL_SIZE - minVisX) / visW) * topW;
+            const x1 = (((c + 1) * RULER_CELL_SIZE - minVisX) / visW) * topW;
+            if (c === ownCol) {
+              tctx.fillStyle = "rgba(216, 180, 111, 0.32)";
+              tctx.fillRect(x0, 0, x1 - x0, topH);
+            }
+            tctx.strokeStyle = "rgba(216, 180, 111, 0.35)";
+            tctx.lineWidth = 1;
+            tctx.beginPath();
+            tctx.moveTo(Math.round(x0) + 0.5, 0);
+            tctx.lineTo(Math.round(x0) + 0.5, topH);
+            tctx.stroke();
+            if (c % step === 0 || c === ownCol) {
+              tctx.fillStyle = c === ownCol ? "#ffe399" : "#c8d6dc";
+              tctx.fillText(formatColLabel(c), (x0 + x1) / 2, topH / 2 + 0.5);
+            }
+          }
+          tctx.fillStyle = "rgba(216, 180, 111, 0.65)";
+          tctx.fillRect(0, topH - 1, topW, 1);
+        }
+
+        if (leftCanvas.width !== Math.round(leftW * dpr) || leftCanvas.height !== Math.round(leftH * dpr)) {
+          leftCanvas.width = Math.round(leftW * dpr);
+          leftCanvas.height = Math.round(leftH * dpr);
+        }
+        const lctx = leftCanvas.getContext("2d");
+        if (lctx) {
+          lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          lctx.fillStyle = "#16110d";
+          lctx.fillRect(0, 0, leftW, leftH);
+          const firstRow = Math.max(0, Math.floor(minVisZ / RULER_CELL_SIZE));
+          const lastRow = Math.min(
+            Math.floor(SEA.height / RULER_CELL_SIZE) - 1,
+            Math.ceil(maxVisZ / RULER_CELL_SIZE),
+          );
+          const pxPerRow = (RULER_CELL_SIZE / visH) * leftH;
+          const step = pxPerRow < 22 ? 2 : 1;
+          lctx.font = "600 9.5px 'Public Sans', system-ui, sans-serif";
+          lctx.textAlign = "center";
+          lctx.textBaseline = "middle";
+          for (let r = firstRow; r <= lastRow; r++) {
+            const y0 = ((r * RULER_CELL_SIZE - minVisZ) / visH) * leftH;
+            const y1 = (((r + 1) * RULER_CELL_SIZE - minVisZ) / visH) * leftH;
+            if (r === ownRow) {
+              lctx.fillStyle = "rgba(216, 180, 111, 0.32)";
+              lctx.fillRect(0, y0, leftW, y1 - y0);
+            }
+            lctx.strokeStyle = "rgba(216, 180, 111, 0.35)";
+            lctx.lineWidth = 1;
+            lctx.beginPath();
+            lctx.moveTo(0, Math.round(y0) + 0.5);
+            lctx.lineTo(leftW, Math.round(y0) + 0.5);
+            lctx.stroke();
+            if (r % step === 0 || r === ownRow) {
+              lctx.fillStyle = r === ownRow ? "#ffe399" : "#c8d6dc";
+              lctx.fillText(formatRowLabel(r), leftW / 2, (y0 + y1) / 2 + 0.5);
+            }
+          }
+          lctx.fillStyle = "rgba(216, 180, 111, 0.65)";
+          lctx.fillRect(leftW - 1, 0, 1, leftH);
+        }
+      }
+
+      // Update live top-bar sector + coordinate badge (zero React re-renders)
+      const badgeEl = coordBadgeRefHolder.current?.current;
+      if (badgeEl) {
+        const nextBadge = hasOwn
+          ? `${MAPS[activeMapId].code} · ${formatColLabel(ownCol)}${formatRowLabel(ownRow)}`
+          : `${MAPS[activeMapId].code} · --`;
+        if (nextBadge !== lastCoordBadge) {
+          lastCoordBadge = nextBadge;
+          badgeEl.textContent = nextBadge;
+        }
       }
 
       renderer.render(scene, camera);
@@ -3011,85 +3149,95 @@ export function SeaChart({
         });
       }}
     >
-      <div className="ocean-canvas-stage" ref={host} />
+      <div className="chart-ruler-corner" aria-hidden="true">
+        ✦
+      </div>
       <div className="chart-ruler-top" aria-hidden="true">
-        {RULER_COLS.map(col => (
-          <span key={col}>{col}</span>
-        ))}
+        <canvas ref={topRulerRef} className="ruler-canvas" />
       </div>
       <div className="chart-ruler-left" aria-hidden="true">
-        {RULER_ROWS.map(row => (
-          <span key={row}>{row}</span>
-        ))}
+        <canvas ref={leftRulerRef} className="ruler-canvas" />
       </div>
-      {lockedTarget && (
-        <div className="chart-target-plaque" aria-hidden="true">
-          <div className="chart-target-plaque-row">
-            <strong>{lockedTarget.name}</strong>
-            <span className="chart-target-plaque-hp">
-              {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)}
+      <div className="sea-stage-viewport">
+        <div className="ocean-canvas-stage" ref={host} />
+        {leftDrawerOverlay && (
+          <div
+            className="chart-left-drawer-slot"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}
+          >
+            {leftDrawerOverlay}
+          </div>
+        )}
+        {lockedTarget && (
+          <div className="chart-target-plaque" aria-hidden="true">
+            <div className="chart-target-plaque-row">
+              <strong>{lockedTarget.name}</strong>
+              <span className="chart-target-plaque-hp">
+                {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)}
+              </span>
+            </div>
+            <div className="hp-track">
+              <div
+                className={`hp-fill ${lockedTarget.kind === "monster" ? "hp-monster" : "hp-enemy"}`}
+                style={{
+                  width: `${Math.max(0, Math.min(100, (lockedTarget.hp / Math.max(1, lockedTarget.maxHp)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+        <div
+          className="chart-top-right-dock"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+        >
+          {topRightOverlay}
+          <div className="zoom-controls" role="group" aria-label="Camera zoom controls">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => setZoom(targetZoomRef.current - ZOOM_STEP)}
+            >
+              −
+            </button>
+            <span id="zoom-level" aria-live="polite">
+              {zoomLabel}
             </span>
-          </div>
-          <div className="hp-track">
-            <div
-              className={`hp-fill ${lockedTarget.kind === "monster" ? "hp-monster" : "hp-enemy"}`}
-              style={{
-                width: `${Math.max(0, Math.min(100, (lockedTarget.hp / Math.max(1, lockedTarget.maxHp)) * 100))}%`,
-              }}
-            />
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => setZoom(targetZoomRef.current + ZOOM_STEP)}
+            >
+              +
+            </button>
+            <button type="button" aria-label="Zoom to ship view" onClick={() => setZoom(2.0)}>
+              Ship
+            </button>
+            <button type="button" aria-label="Reset zoom to fit map" onClick={() => setZoom(MIN_ZOOM)}>
+              Fit
+            </button>
           </div>
         </div>
-      )}
-      <div
-        className="chart-top-right-dock"
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => event.stopPropagation()}
-      >
-        {topRightOverlay}
-        <div className="zoom-controls" role="group" aria-label="Camera zoom controls">
-          <button
-            type="button"
-            aria-label="Zoom out"
-            onClick={() => setZoom(targetZoomRef.current - ZOOM_STEP)}
+        {bottomCenterOverlay && (
+          <div
+            className="chart-bottom-center-dock"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}
           >
-            −
-          </button>
-          <span id="zoom-level" aria-live="polite">
-            {zoomLabel}
-          </span>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            onClick={() => setZoom(targetZoomRef.current + ZOOM_STEP)}
+            {bottomCenterOverlay}
+          </div>
+        )}
+        {bottomRightOverlay && (
+          <div
+            className="chart-bottom-right-dock"
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => event.stopPropagation()}
           >
-            +
-          </button>
-          <button type="button" aria-label="Zoom to ship view" onClick={() => setZoom(2.0)}>
-            Ship
-          </button>
-          <button type="button" aria-label="Reset zoom to fit map" onClick={() => setZoom(MIN_ZOOM)}>
-            Fit
-          </button>
-        </div>
+            {bottomRightOverlay}
+          </div>
+        )}
       </div>
-      {bottomCenterOverlay && (
-        <div
-          className="chart-bottom-center-dock"
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => event.stopPropagation()}
-        >
-          {bottomCenterOverlay}
-        </div>
-      )}
-      {bottomRightOverlay && (
-        <div
-          className="chart-bottom-right-dock"
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => event.stopPropagation()}
-        >
-          {bottomRightOverlay}
-        </div>
-      )}
       <p id="chart-help" className="chart-help">
         {failed
           ? "Sea chart unavailable. You can still sail using the coordinate controls."

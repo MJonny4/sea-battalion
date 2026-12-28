@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openHarborSubmenu } from "./harborNav.ts";
+import { ensureChartToolsOpen, launchSeaTab, openHarborSubmenu } from "./harborNav.ts";
 
 test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats and toggles audio", async ({
   page,
@@ -19,7 +19,6 @@ test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats an
   await page.context().clearCookies();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Harbor Portal", exact: true }).click();
   await page.getByRole("tab", { name: "Create Captain", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("admiral_m5");
   await page.getByLabel("Captain name", { exact: true }).fill("Admiral M5");
@@ -54,31 +53,38 @@ test("creates battalion, sends harbor mail, checks logbook/leaderboard, chats an
   await expect(page.locator("#leaderboard-guilds")).toContainText("[IRON] Iron Tide");
   await page.screenshot({ path: "test-results/harbor-m5-leaderboard.png", fullPage: true });
 
-  // Set sail, verify [IRON] tag in fleet list, send Sector chat & toggle Audio
-  await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.locator("#fleet")).toContainText("[IRON] Admiral M5");
+  // Set sail in /play tab, verify [IRON] tag in fleet list, send Sector chat & toggle Audio
+  const seaPage = await launchSeaTab(page);
+  seaPage.on("pageerror", error => errors.push(`sea: ${error.message}`));
+  seaPage.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(`sea: ${message.text()}`);
+  });
+  await ensureChartToolsOpen(seaPage);
+  await expect(seaPage.locator("#fleet")).toContainText("[IRON] Admiral M5");
+  await seaPage.locator("#drawer-toggle").click();
 
-  await page.locator("#chat-input").fill("All hands to stations!");
-  await page.locator("#chat-send").click();
-  await expect(page.locator("#chat-messages")).toContainText("All hands to stations!");
-  await expect(page.locator("#chat-messages")).toContainText("[IRON]");
+  await seaPage.locator("#chat-input").fill("All hands to stations!");
+  await seaPage.locator("#chat-send").click();
+  await expect(seaPage.locator("#chat-messages")).toContainText("All hands to stations!");
+  await expect(seaPage.locator("#chat-messages")).toContainText("[IRON]");
 
-  const audioBtn = page.locator("#audio-toggle");
+  const audioBtn = seaPage.locator("#audio-toggle");
   await expect(audioBtn).toHaveText("Sound: On");
   await audioBtn.click();
   await expect(audioBtn).toHaveText("Sound: Muted");
   await audioBtn.click();
   await expect(audioBtn).toHaveText("Sound: On");
 
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: "test-results/sea-m5-chat.png", fullPage: true });
+  await seaPage.waitForTimeout(400);
+  await seaPage.screenshot({ path: "test-results/sea-m5-chat.png", fullPage: true });
 
   // Verify narrow mobile viewport has zero horizontal overflow
-  await page.setViewportSize({ width: 390, height: 1000 });
+  await seaPage.setViewportSize({ width: 390, height: 1000 });
   await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .poll(() => seaPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
-  await page.screenshot({ path: "test-results/sea-m5-390.png", fullPage: true });
+  await seaPage.screenshot({ path: "test-results/sea-m5-390.png", fullPage: true });
+  await seaPage.close();
 
   expect(errors).toEqual([]);
 });

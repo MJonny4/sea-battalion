@@ -51,6 +51,7 @@ import {
   type ActionItemId,
   type AmmoSpec,
   type AmmoTypeId,
+  type CaptainProfile,
   type ChatMessage,
   type CombatEvent,
   type IslandTowerType,
@@ -67,12 +68,14 @@ import {
   type SectorAnnouncement,
 } from "@seebataillon/shared";
 import type { GameStore } from "./db.ts";
+import type { LiveAccountBridge } from "./liveSync.ts";
 
 const EVENT_BOSS_ID = "npc_event_commodore";
 const SECTOR_ADMIRAL_ID = "npc_sector_admiral";
 
 interface SeaRoomOptions {
   store?: GameStore;
+  liveBridge?: LiveAccountBridge;
   mapId?: MapId;
   eventBossDelayMs?: number;
   admiralKillsRequired?: number;
@@ -281,6 +284,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
   maxClients = SEA.maxPlayers;
   maxMessagesPerSecond = 20;
   private store: GameStore | null = null;
+  private liveBridge: LiveAccountBridge | null = null;
   private mapDef: SeaMapDefinition = MAPS["1-1"];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private dirtyAccountIds = new Set<string>();
@@ -323,6 +327,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
 
   onCreate(options: SeaRoomOptions = {}) {
     this.store = options.store ?? null;
+    this.liveBridge = options.liveBridge ?? null;
     this.admiralKillsRequiredOverride = options.admiralKillsRequired;
     const mapId: MapId = isValidMapId(options.mapId) ? options.mapId : "1-1";
     this.mapDef = MAPS[mapId];
@@ -845,10 +850,89 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     ship.x = ship.destinationX = spawn.x;
     ship.y = ship.destinationY = spawn.y;
     this.state.ships.set(client.sessionId, ship);
+
+    if (profile && this.liveBridge) {
+      this.liveBridge.register({
+        accountId: profile.accountId,
+        sessionId: client.sessionId,
+        guildId: profile.guildId,
+        flushNow: () => this.persistShipNow(client.sessionId),
+        applyProfile: nextProfile => this.applyProfileToShip(client.sessionId, nextProfile),
+        kickReplaced: () => {
+          void client.leave(4001, "SESSION_REPLACED");
+        },
+      });
+    }
+  }
+
+  private applyProfileToShip(sessionId: string, profile: CaptainProfile) {
+    const ship = this.state.ships.get(sessionId);
+    const rt = this.shipRuntime.get(sessionId);
+    if (!ship || !rt) return;
+    const stats = computeShipStats(profile);
+    const holdsTerritory =
+      profile.guildId && this.store ? this.store.doesGuildHoldTerritory(profile.guildId) : false;
+    const territoryGoldBonus = holdsTerritory ? SOCIAL.territoryGoldBonus : 0;
+    const territoryXpBonus = holdsTerritory ? SOCIAL.territoryXpBonus : 0;
+
+    const prevMaxHp = ship.maxHp;
+    const prevMaxVp = ship.maxVp;
+
+    ship.name = profile.captainName;
+    ship.shipAssetId = stats.assetId;
+    ship.guildTag = profile.guildTag ?? "";
+    ship.hp = ship.hp >= prevMaxHp ? stats.maxHp : Math.min(ship.hp, stats.maxHp);
+    ship.maxHp = stats.maxHp;
+    ship.vp = ship.vp >= prevMaxVp ? stats.maxVp : Math.min(ship.vp, stats.maxVp);
+    ship.maxVp = stats.maxVp;
+    ship.gold = profile.gold;
+    ship.doubloons = profile.doubloons;
+    ship.xp = profile.xp;
+    ship.rank = profile.rank;
+    ship.kills = profile.kills;
+    ship.salvageKeys = profile.salvageKeys;
+    ship.marines = stats.marines;
+    for (const aid of LIMITED_AMMO_IDS) {
+      setAmmoStock(ship, aid, profile.ammo[aid] ?? 0);
+    }
+    rt.actionItems = { ...profile.actionItems };
+    syncActionItemsToShip(ship, profile.actionItems);
+
+    const incomingBoardDmgMult = profile.boardingGear.includes("boarding_chainmail")
+      ? BOARDING_GEAR_CATALOG.boarding_chainmail.incomingBoardDmgMult
+      : 1;
+    rt.guildId = profile.guildId;
+    rt.guildTag = profile.guildTag ?? "";
+    rt.guildName = profile.guildName ?? "";
+    rt.speed = stats.speed;
+    rt.cannonDamage = stats.cannonDamage;
+    rt.cannonReloadMs = stats.cannonReloadMs;
+    rt.repairPerSecond = stats.repairPerSecond;
+    rt.vpRegenPerSecond = stats.vpRegenPerSecond;
+    rt.damageReductionPct = stats.damageReductionPct;
+    rt.critChancePct = stats.critChancePct;
+    rt.boardingAttack = stats.boardingAttack;
+    rt.boardingDefense = stats.boardingDefense;
+    rt.boardingGoldMultiplier = stats.boardingGoldMultiplier;
+    rt.incomingBoardDmgMult = incomingBoardDmgMult;
+    rt.allyRepairPower = stats.allyRepairPower;
+    rt.baseGoldMultiplier = stats.goldMultiplier;
+    rt.baseXpMultiplier = stats.xpMultiplier;
+    rt.goldMultiplier = stats.goldMultiplier + territoryGoldBonus;
+    rt.xpMultiplier = stats.xpMultiplier + territoryXpBonus;
+    rt.harpoonDamage = stats.harpoonDamage;
+    rt.activeQuest = profile.activeQuest ? { ...profile.activeQuest } : null;
+    this.dirtyAccountIds.delete(profile.accountId);
   }
 
   onLeave(client: Client) {
-    this.persistShipNow(client.sessionId);
+    const rt = this.shipRuntime.get(client.sessionId);
+    if (rt && !rt.transferring) {
+      this.persistShipNow(client.sessionId);
+    }
+    if (rt?.accountId) {
+      this.liveBridge?.unregister(rt.accountId, client.sessionId);
+    }
     this.flushSocialQueues();
     const departedTargetId = formatTargetId("ship", client.sessionId);
     this.state.ships.delete(client.sessionId);
@@ -867,8 +951,11 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       clearInterval(this.flushTimer);
       this.flushTimer = null;
     }
-    for (const sessionId of this.shipRuntime.keys()) {
+    for (const [sessionId, rt] of this.shipRuntime.entries()) {
       this.persistShipNow(sessionId);
+      if (rt.accountId) {
+        this.liveBridge?.unregister(rt.accountId, sessionId);
+      }
     }
     this.flushSocialQueues();
     this.dirtyAccountIds.clear();
@@ -1043,6 +1130,9 @@ export class SeaRoom extends Room<{ state: SeaState }> {
     const targetMap = MAPS[portal.targetMapId];
     this.queueLogbook(rt, "voyage", `Crossed sea gate into Sector ${targetMap.code} (${targetMap.name}).`);
     this.persistShipNow(client.sessionId, portal.targetMapId);
+    if (rt.accountId) {
+      this.liveBridge?.unregister(rt.accountId, client.sessionId);
+    }
     this.flushSocialQueues();
     const payload: PortalTransferEvent = {
       targetMapId: portal.targetMapId,

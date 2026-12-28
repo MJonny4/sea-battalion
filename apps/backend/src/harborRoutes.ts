@@ -1,9 +1,11 @@
 import express, { type Request, type Response } from "express";
 import { validateChatMessage } from "@seebataillon/shared";
 import { GameStore, StoreError } from "./db.ts";
+import type { LiveAccountBridge } from "./liveSync.ts";
 import { createRateLimiter } from "./rateLimit.ts";
 
 export interface HarborRouterOptions {
+  liveBridge?: LiveAccountBridge;
   rateLimit?: {
     windowMs?: number;
     authMax?: number;
@@ -80,7 +82,16 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
       response.status(401).json({ code: "UNAUTHORIZED", error: "Please sign in to enter Harbor." });
       return null;
     }
+    if (options.liveBridge?.flushAccount(profile.accountId)) {
+      const fresh = store.getProfile(profile.accountId);
+      return { token: token!, profile: fresh ?? profile };
+    }
     return { token: token!, profile };
+  }
+
+  function syncLive<T extends { accountId: string }>(profile: T): T {
+    options.liveBridge?.applyProfile(profile as never);
+    return profile;
   }
 
   router.post("/auth/register", authLimiter, (request, response) => {
@@ -131,7 +142,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyShip(auth.profile.accountId, body.shipId);
+      const profile = syncLive(store.buyShip(auth.profile.accountId, body.shipId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -143,7 +154,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.equipShip(auth.profile.accountId, body.shipId);
+      const profile = syncLive(store.equipShip(auth.profile.accountId, body.shipId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -155,7 +166,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyCannon(auth.profile.accountId, body.cannonId);
+      const profile = syncLive(store.buyCannon(auth.profile.accountId, body.cannonId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -167,7 +178,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyAmmo(auth.profile.accountId, body.ammoType);
+      const profile = syncLive(store.buyAmmo(auth.profile.accountId, body.ammoType));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -179,7 +190,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyActionItem(auth.profile.accountId, body.itemId);
+      const profile = syncLive(store.buyActionItem(auth.profile.accountId, body.itemId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -191,7 +202,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyBoardingGear(auth.profile.accountId, body.gearId);
+      const profile = syncLive(store.buyBoardingGear(auth.profile.accountId, body.gearId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -203,7 +214,9 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.upgradeCastle(auth.profile.accountId, body.section, body.moduleId);
+      const profile = syncLive(
+        store.upgradeCastle(auth.profile.accountId, body.section, body.moduleId),
+      );
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -215,7 +228,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyGem(auth.profile.accountId, body.gemId);
+      const profile = syncLive(store.buyGem(auth.profile.accountId, body.gemId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -227,7 +240,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.equipGem(auth.profile.accountId, body.slot, body.gemId);
+      const profile = syncLive(store.equipGem(auth.profile.accountId, body.slot, body.gemId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -239,7 +252,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.hireSpecialist(auth.profile.accountId, body.specialistId);
+      const profile = syncLive(store.hireSpecialist(auth.profile.accountId, body.specialistId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -250,7 +263,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     const auth = requireAuth(request, response);
     if (!auth) return;
     try {
-      const profile = store.hireMarines(auth.profile.accountId);
+      const profile = syncLive(store.hireMarines(auth.profile.accountId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -262,7 +275,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.buyEquipment(auth.profile.accountId, body.itemId);
+      const profile = syncLive(store.buyEquipment(auth.profile.accountId, body.itemId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -274,7 +287,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.equipEquipment(auth.profile.accountId, body.itemId);
+      const profile = syncLive(store.equipEquipment(auth.profile.accountId, body.itemId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -285,7 +298,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     const auth = requireAuth(request, response);
     if (!auth) return;
     try {
-      const profile = store.buySalvageKey(auth.profile.accountId);
+      const profile = syncLive(store.buySalvageKey(auth.profile.accountId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -297,7 +310,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.claimAchievement(auth.profile.accountId, body.achievementId);
+      const profile = syncLive(store.claimAchievement(auth.profile.accountId, body.achievementId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -309,6 +322,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     const lots = store.listAuctionLots(auth.profile.accountId);
     const profile = store.getProfile(auth.profile.accountId);
+    if (profile) syncLive(profile);
     response.json({ lots, profile });
   });
 
@@ -317,6 +331,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.placeAuctionBid(auth.profile.accountId, request.body);
+      syncLive(result.profile);
       response.json(result);
     } catch (error) {
       handleError(response, error);
@@ -328,7 +343,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
-      const profile = store.acceptQuest(auth.profile.accountId, body.questId);
+      const profile = syncLive(store.acceptQuest(auth.profile.accountId, body.questId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -339,7 +354,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     const auth = requireAuth(request, response);
     if (!auth) return;
     try {
-      const profile = store.claimQuest(auth.profile.accountId);
+      const profile = syncLive(store.claimQuest(auth.profile.accountId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -396,6 +411,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.createGuild(auth.profile.accountId, request.body);
+      syncLive(result.profile);
       response.status(201).json(result);
     } catch (error) {
       handleError(response, error);
@@ -408,6 +424,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     try {
       const body = (request.body ?? {}) as Record<string, unknown>;
       const result = store.joinGuild(auth.profile.accountId, body.guildId);
+      syncLive(result.profile);
       response.json(result);
     } catch (error) {
       handleError(response, error);
@@ -418,7 +435,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     const auth = requireAuth(request, response);
     if (!auth) return;
     try {
-      const profile = store.leaveGuild(auth.profile.accountId);
+      const profile = syncLive(store.leaveGuild(auth.profile.accountId));
       response.json({ profile });
     } catch (error) {
       handleError(response, error);
@@ -430,6 +447,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.donateToGuild(auth.profile.accountId, request.body);
+      syncLive(result.profile);
       response.json(result);
     } catch (error) {
       handleError(response, error);
@@ -441,6 +459,8 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.upgradeGuildDoctrine(auth.profile.accountId);
+      syncLive(result.profile);
+      options.liveBridge?.refreshGuildMembers(result.guild.id, id => store.getProfile(id));
       response.json(result);
     } catch (error) {
       handleError(response, error);
@@ -452,6 +472,7 @@ export function createHarborRouter(store: GameStore, options: HarborRouterOption
     if (!auth) return;
     try {
       const result = store.buildTerritoryTower(auth.profile.accountId, request.body);
+      syncLive(result.profile);
       response.json(result);
     } catch (error) {
       handleError(response, error);

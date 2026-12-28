@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { openHarborSubmenu } from "./harborNav.ts";
+import { ensureChartToolsOpen, launchSeaTab, openHarborSubmenu } from "./harborNav.ts";
 
 test("hires marines in Tavern, crosses sea gates 1/1 -> 1/2 -> 2/1 and enforces PvP badge", async ({
   page,
@@ -12,7 +12,6 @@ test("hires marines in Tavern, crosses sea gates 1/1 -> 1/2 -> 2/1 and enforces 
   });
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Harbor Portal", exact: true }).click();
   await page.getByRole("tab", { name: "Create Captain", exact: true }).click();
   await page.getByLabel("Username", { exact: true }).fill("explorer_m4");
   await page.getByLabel("Captain name", { exact: true }).fill("Explorer Ada");
@@ -32,33 +31,40 @@ test("hires marines in Tavern, crosses sea gates 1/1 -> 1/2 -> 2/1 and enforces 
     page.getByRole("heading", { name: "Reinforced Linen Sails", exact: true }),
   ).toBeVisible();
 
-  // Set sail on 1/1 and sail into East Gate -> 1/2 Driftwood Shoals
-  await page.getByRole("button", { name: "Set sail", exact: true }).click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 1/1");
-  await expect(page.locator("#pvp-badge")).toHaveText("Coastal PvE");
-  await expect(page.locator("#own-marines")).toHaveText("5");
+  // Set sail on 1/1 in /play tab and sail into East Gate -> 1/2 Driftwood Shoals
+  const seaPage = await launchSeaTab(page);
+  seaPage.on("pageerror", error => errors.push(`sea: ${error.message}`));
+  seaPage.on("console", message => {
+    if (/Content Security Policy|unsafe-eval/.test(message.text())) errors.push(`sea: ${message.text()}`);
+  });
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 1/1");
+  await expect(seaPage.locator("#pvp-badge")).toHaveText("Coastal PvE");
+  await expect(seaPage.locator("#own-marines")).toHaveText("5");
 
-  await page.getByRole("button", { name: "Sail to Gate", exact: true }).click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 1/2", { timeout: 15_000 });
-  await expect(page.locator("#sea-heading")).toHaveText("Driftwood Shoals");
-  await expect(page.locator("#pvp-badge")).toHaveText("Coastal PvE");
-  await page.waitForTimeout(450);
-  await page.screenshot({ path: "test-results/sea-m4-1-2.png", fullPage: true });
+  await ensureChartToolsOpen(seaPage);
+  await seaPage.getByRole("button", { name: "Sail to Gate", exact: true }).click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 1/2", { timeout: 15_000 });
+  await expect(seaPage.locator("#sea-heading")).toHaveText("Driftwood Shoals");
+  await expect(seaPage.locator("#pvp-badge")).toHaveText("Coastal PvE");
+  await seaPage.waitForTimeout(450);
+  await seaPage.screenshot({ path: "test-results/sea-m4-1-2.png", fullPage: true });
 
   // Sail into South Gate -> 2/1 Marrow Sound (Full PvP)
-  await page.locator('#portals-list li[data-portal-id="gate_1_2_south"] button').click();
-  await expect(page.locator("#sector-code")).toHaveText("Sector 2/1", { timeout: 15_000 });
-  await expect(page.locator("#sea-heading")).toHaveText("Marrow Sound");
-  await expect(page.locator("#pvp-badge")).toHaveText("Contested · Full PvP");
-  await page.waitForTimeout(450);
-  await page.screenshot({ path: "test-results/sea-m4-2-1.png", fullPage: true });
+  await seaPage.locator('#portals-list li[data-portal-id="gate_1_2_south"] button').click();
+  await expect(seaPage.locator("#sector-code")).toHaveText("Sector 2/1", { timeout: 15_000 });
+  await expect(seaPage.locator("#sea-heading")).toHaveText("Marrow Sound");
+  await expect(seaPage.locator("#pvp-badge")).toHaveText("Contested · Full PvP");
+  await seaPage.locator("#drawer-toggle").click();
+  await seaPage.waitForTimeout(450);
+  await seaPage.screenshot({ path: "test-results/sea-m4-2-1.png", fullPage: true });
 
   // Check narrow mobile layout on 2/1
-  await page.setViewportSize({ width: 390, height: 1000 });
+  await seaPage.setViewportSize({ width: 390, height: 1000 });
   await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    .poll(() => seaPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     .toBe(true);
-  await page.screenshot({ path: "test-results/sea-m4-390.png", fullPage: true });
+  await seaPage.screenshot({ path: "test-results/sea-m4-390.png", fullPage: true });
+  await seaPage.close();
 
   expect(errors).toEqual([]);
 });

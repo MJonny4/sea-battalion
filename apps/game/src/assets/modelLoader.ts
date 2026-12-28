@@ -92,6 +92,7 @@ export class ModelRegistry {
 
   cloneShipAsset(prototype: THREE.Group, own: boolean): ClonedAsset {
     const group = prototype.clone(true);
+    group.scale.setScalar(1.18);
     const ownedMaterials: THREE.Material[] = [];
 
     group.traverse(child => {
@@ -125,7 +126,7 @@ export class ModelRegistry {
 
   cloneNpcAsset(prototype: THREE.Group, tier: number): ClonedAsset {
     const group = prototype.clone(true);
-    group.scale.setScalar(tier >= 3 ? 1.22 : tier >= 2 ? 1.08 : 0.88);
+    group.scale.setScalar(tier >= 3 ? 1.38 : tier >= 2 ? 1.22 : 1.02);
     const ownedMaterials: THREE.Material[] = [];
 
     group.traverse(child => {
@@ -159,7 +160,7 @@ export class ModelRegistry {
 
   cloneMonsterAsset(prototype: THREE.Group): ClonedAsset {
     const group = prototype.clone(true);
-    group.scale.setScalar(1.0);
+    group.scale.setScalar(1.15);
     return { group, ownedMaterials: [] };
   }
 

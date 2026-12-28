@@ -435,6 +435,13 @@ export function HarborPortal({
             crew specialists, equipment, special ammunition, and active contracts between voyages.
           </p>
         </div>
+        <figure className="harbor-banner">
+          <img
+            src="/harbor/harbor.jpg"
+            alt="Port Alder anchorage at sunrise with a timber cutter moored along the quay."
+          />
+          <figcaption>Port Alder · Haven Reach Anchorage</figcaption>
+        </figure>
 
         <div className="harbor-tabs" role="tablist" aria-label="Harbor access">
           <button
@@ -679,7 +686,15 @@ export function HarborPortal({
       )}
 
       {tab === "overview" && (
-        <div className="harbor-grid">
+        <div className="harbor-overview">
+          <figure className="harbor-banner">
+            <img
+              src="/harbor/harbor.jpg"
+              alt="Port Alder anchorage at sunrise with a timber cutter moored along the quay."
+            />
+            <figcaption>Port Alder · Haven Reach Anchorage</figcaption>
+          </figure>
+          <div className="harbor-grid">
           <article className="harbor-card">
             <h3>Active Vessel — {activeHull.name}</h3>
             <dl>
@@ -770,6 +785,7 @@ export function HarborPortal({
               </div>
             </dl>
           </article>
+          </div>
         </div>
       )}
 
@@ -843,7 +859,15 @@ export function HarborPortal({
       )}
 
       {tab === "foundry" && (
-        <div className="harbor-grid">
+        <div className="harbor-foundry">
+          <figure className="foundry-banner">
+            <img
+              src="/harbor/cannon.jpg"
+              alt="Cast-iron deck cannon mounted on an oak carriage beside coiled rope and round shot."
+            />
+            <figcaption>Port Alder Foundry &amp; Powder Magazine</figcaption>
+          </figure>
+          <div className="harbor-grid">
           {(Object.keys(CANNON_CATALOG) as CannonId[]).map(id => {
             const spec = CANNON_CATALOG[id];
             const ownedCount = profile.cannons[id] ?? 0;
@@ -949,6 +973,7 @@ export function HarborPortal({
               </article>
             );
           })}
+          </div>
         </div>
       )}
 

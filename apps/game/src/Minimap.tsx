@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, RefObject } from "react";
 import { MAPS, SEA, destination, type Point, type SeaMapDefinition } from "@seebataillon/shared";
 
 export interface MinimapCaptain extends Point {
@@ -21,6 +21,8 @@ export function Minimap({
   ownId,
   disabled,
   onMove,
+  viewportRectRef,
+  compact = false,
 }: {
   mapDef?: SeaMapDefinition;
   captains: MinimapCaptain[];
@@ -28,6 +30,8 @@ export function Minimap({
   ownId: string | undefined;
   disabled: boolean;
   onMove: (point: Point) => void;
+  viewportRectRef?: RefObject<SVGRectElement | null>;
+  compact?: boolean;
 }) {
   const own = captains.find(c => c.id === ownId);
 
@@ -47,13 +51,26 @@ export function Minimap({
 
   return (
     <div className="minimap-wrap">
-      <svg
-        className={`minimap${disabled ? " minimap-disabled" : ""}`}
-        viewBox={`0 0 ${SEA.width} ${SEA.height}`}
-        role="img"
-        aria-label={`Sea chart minimap for ${mapDef.name}. Click to set a course.`}
-        onClick={handleClick}
-      >
+      <div className="minimap-bezel">
+        <span className="compass-pip compass-n" aria-hidden="true">
+          N
+        </span>
+        <span className="compass-pip compass-e" aria-hidden="true">
+          E
+        </span>
+        <span className="compass-pip compass-s" aria-hidden="true">
+          S
+        </span>
+        <span className="compass-pip compass-w" aria-hidden="true">
+          W
+        </span>
+        <svg
+          className={`minimap${disabled ? " minimap-disabled" : ""}`}
+          viewBox={`0 0 ${SEA.width} ${SEA.height}`}
+          role="img"
+          aria-label={`Sea chart minimap for ${mapDef.name}. Click to set a course.`}
+          onClick={handleClick}
+        >
         <rect x={0} y={0} width={SEA.width} height={SEA.height} fill="#123a41" />
         {[400, 800, 1200].map(x => (
           <line
@@ -213,6 +230,19 @@ export function Minimap({
           );
         })}
         <rect
+          ref={viewportRectRef}
+          className="minimap-viewport"
+          x={0}
+          y={0}
+          width={SEA.width}
+          height={SEA.height}
+          fill="rgba(255, 255, 255, 0.08)"
+          stroke="#ffffff"
+          strokeWidth={18}
+          strokeOpacity={0.9}
+          pointerEvents="none"
+        />
+        <rect
           x={6}
           y={6}
           width={SEA.width - 12}
@@ -221,10 +251,13 @@ export function Minimap({
           stroke="#d8b46f"
           strokeWidth={12}
         />
-      </svg>
-      <p className="minimap-caption">
-        {disabled ? "Set sail to navigate with the minimap." : "Click anywhere to plot a course. Cyan rings are Sea Gates."}
-      </p>
+        </svg>
+      </div>
+      {!compact && (
+        <p className="minimap-caption">
+          {disabled ? "Set sail to navigate with the minimap." : "Click anywhere to plot a course. Cyan rings are Sea Gates."}
+        </p>
+      )}
     </div>
   );
 }

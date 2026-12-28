@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import * as THREE from "three";
 import {
   COMBAT,
@@ -8,6 +8,7 @@ import {
   formatTargetId,
   isValidMapId,
   parseTargetId,
+  type AmmoTypeId,
   type CombatEvent,
   type CombatMode,
   type MapId,
@@ -25,6 +26,15 @@ const WAKE_LIFETIME = 1.4;
 const GLITTER_POOL_SIZE = 48;
 const PROJ_POOL_SIZE = 32;
 const SPLASH_POOL_SIZE = 32;
+const SMOKE_POOL_SIZE = 140;
+const FIRE_POOL_SIZE = 72;
+
+export interface LockedTargetBadge {
+  name: string;
+  hp: number;
+  maxHp: number;
+  kind: "ship" | "npc" | "monster";
+}
 
 interface ShipView {
   root: THREE.Group;
@@ -40,6 +50,7 @@ interface ShipView {
   phase: number;
   yaw: number;
   wakeTimer: number;
+  fireTimer: number;
   lastHp: number;
   lastMaxHp: number;
   name: string;
@@ -61,6 +72,7 @@ interface NpcView {
   phase: number;
   yaw: number;
   wakeTimer: number;
+  fireTimer: number;
   lastHp: number;
   lastMaxHp: number;
 }
@@ -91,12 +103,47 @@ interface WakePuff {
 interface ProjectileState {
   active: boolean;
   kind: "cannon" | "harpoon";
+  colorHex: number;
   fromX: number;
   fromZ: number;
   toX: number;
   toZ: number;
   age: number;
   duration: number;
+  smokeAccum: number;
+}
+
+interface SmokePuff {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  age: number;
+  duration: number;
+  startScale: number;
+  endScale: number;
+  colorHex: number;
+}
+
+interface FirePuff {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  age: number;
+  duration: number;
+  startScale: number;
+  colorHex: number;
+}
+
+function ammoColorHex(ammoType?: string): number {
+  if (ammoType === "ap_shot") return 0x38d8ff;
+  if (ammoType === "incendiary_shot") return 0xff5c1a;
+  if (ammoType === "chain_shot") return 0xc8eeff;
+  if (ammoType === "grapeshot") return 0xff7a40;
+  return 0xffc252;
 }
 
 interface SplashState {
@@ -123,11 +170,12 @@ function createWaterTextures(): {
 } {
   const size = 256;
 
+  // Bright neutral-light sunlit ocean base so sector waterTintHex tints vividly
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = size;
   colorCanvas.height = size;
   const cctx = colorCanvas.getContext("2d")!;
-  cctx.fillStyle = "#164852";
+  cctx.fillStyle = "#cde0e2";
   cctx.fillRect(0, 0, size, size);
 
   for (let y = 0; y < size; y++) {
@@ -135,28 +183,28 @@ function createWaterTextures(): {
     for (let x = 0; x < size; x += 2) {
       const nx = (x / size) * Math.PI * 2;
       const swell =
-        Math.sin(ny * 2 + Math.sin(nx) * 0.8) * 0.4 +
-        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.6) * 0.25 +
-        Math.sin(ny * 3 - Math.cos(nx * 2) * 0.5) * 0.2 +
-        Math.cos(nx * 4 + ny * 3) * 0.15;
-      const r = Math.round(18 + swell * 6);
-      const g = Math.round(68 + swell * 11);
-      const b = Math.round(80 + swell * 13);
-      cctx.fillStyle = `rgb(${r},${g},${b})`;
+        Math.sin(ny * 2 + Math.sin(nx) * 0.85) * 0.38 +
+        Math.cos(nx * 2 + Math.sin(ny * 2) * 0.65) * 0.24 +
+        Math.sin(ny * 3 - Math.cos(nx * 2) * 0.55) * 0.2 +
+        Math.cos(nx * 4 + ny * 3) * 0.18;
+      const caustic = Math.max(0, Math.sin(nx * 5 - ny * 4 + swell * 1.4)) * 12;
+      const base = Math.max(176, Math.min(248, Math.round(212 + swell * 26 + caustic)));
+      const b = Math.max(182, Math.min(252, base + 4));
+      cctx.fillStyle = `rgb(${base},${base + 2},${b})`;
       cctx.fillRect(x, y, 2, 1);
     }
   }
 
-  cctx.strokeStyle = "rgba(182, 224, 226, 0.12)";
-  cctx.lineWidth = 1.4;
-  for (let i = 0; i < 16; i++) {
-    const cx = (i * 59) % size;
-    const cy = (i * 97) % size;
-    const w = 16 + (i % 4) * 8;
+  cctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+  cctx.lineWidth = 1.6;
+  for (let i = 0; i < 20; i++) {
+    const cx = (i * 53) % size;
+    const cy = (i * 89) % size;
+    const w = 18 + (i % 4) * 9;
     for (const ox of [-size, 0, size]) {
       cctx.beginPath();
       cctx.moveTo(cx + ox, cy);
-      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3, cx + ox + w, cy);
+      cctx.quadraticCurveTo(cx + ox + w * 0.5, cy - 3.5, cx + ox + w, cy);
       cctx.stroke();
     }
   }
@@ -180,7 +228,7 @@ function createWaterTextures(): {
         Math.sin(nx * 3 + ny * 2) * 0.4 +
         Math.cos(nx * 2 - ny * 4) * 0.35 +
         Math.sin(nx * 5 + ny * 3) * 0.25;
-      const v = Math.max(0, Math.min(255, Math.round(128 + h * 90)));
+      const v = Math.max(0, Math.min(255, Math.round(128 + h * 96)));
       const idx = (y * size + x) * 4;
       img.data[idx] = v;
       img.data[idx + 1] = v;
@@ -198,83 +246,138 @@ function createWaterTextures(): {
   return { colorMap, bumpMap };
 }
 
+function createDashedRingTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 104;
+  const dashes = 24;
+  const step = (Math.PI * 2) / dashes;
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 16;
+  ctx.lineCap = "round";
+  for (let i = 0; i < dashes; i++) {
+    const start = i * step + 0.05;
+    const end = start + step * 0.46;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, start, end);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function hpBarColor(ratio: number): string {
+  if (ratio > 0.55) return "#3ce052";
+  if (ratio > 0.25) return "#f2b632";
+  return "#e8382c";
+}
+
 function createLabelTexture(
   text: string,
-  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "monster" | "portal",
+  style: "own" | "other" | "harbor" | "npc" | "npc_aggro" | "boss" | "monster" | "portal",
   hpRatio?: number,
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d")!;
+  const isPlaque = style === "harbor" || style === "portal";
   const font =
-    style === "harbor"
+    style === "harbor" || style === "boss"
       ? "700 22px Cinzel, Georgia, serif"
-      : "600 20px 'Public Sans', sans-serif";
+      : "700 20px 'Public Sans', sans-serif";
   ctx.font = font;
+
+  if (isPlaque) {
+    const padX = 14;
+    const textWidth = Math.ceil(ctx.measureText(text).width);
+    canvas.width = Math.max(108, textWidth + padX * 2);
+    canvas.height = 40;
+    ctx.fillStyle =
+      style === "harbor" ? "rgba(38, 28, 19, 0.90)" : "rgba(12, 42, 58, 0.92)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = style === "harbor" ? "#d8b46f" : "#6fdbf0";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = style === "harbor" ? "#f7de9e" : "#b7f3ff";
+    ctx.fillText(text, canvas.width / 2, 21);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  // Classic Seafight transparent outlined nameplate + razor-sharp HP bar
   const padX = 14;
   const textWidth = Math.ceil(ctx.measureText(text).width);
   const hasBar = typeof hpRatio === "number";
-  canvas.width = Math.max(108, textWidth + padX * 2);
-  canvas.height = hasBar ? 48 : 40;
+  const barW = Math.max(82, Math.min(138, textWidth + 10));
+  canvas.width = Math.max(114, textWidth + padX * 2, barW + 16);
+  canvas.height = style === "boss" ? 56 : hasBar ? 48 : 34;
 
-  ctx.fillStyle =
-    style === "own"
-      ? "rgba(64, 48, 36, 0.92)"
-      : style === "harbor"
-        ? "rgba(38, 31, 22, 0.90)"
-        : style === "portal"
-          ? "rgba(14, 46, 62, 0.92)"
-          : style === "npc_aggro"
-            ? "rgba(68, 22, 18, 0.90)"
-            : style === "npc"
-              ? "rgba(56, 36, 20, 0.88)"
-              : style === "monster"
-                ? "rgba(12, 48, 38, 0.90)"
-                : "rgba(18, 49, 55, 0.86)";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.strokeStyle =
-    style === "own" || style === "harbor"
-      ? "#d8b46f"
-      : style === "portal"
-        ? "#6fdbf0"
-        : style === "npc_aggro"
-          ? "#e06452"
-          : style === "npc"
-            ? "#e39c46"
-            : style === "monster"
-              ? "#55d39b"
-              : "#8eb5b0";
-  ctx.lineWidth = 2;
-  ctx.strokeRect(1, 1, canvas.width - 2, canvas.height - 2);
+  const cx = canvas.width / 2;
+  if (style === "boss") {
+    ctx.fillStyle = "#b82d1f";
+    ctx.fillRect(cx - barW / 2, 3, barW, 4);
+    ctx.fillStyle = "#f2c65e";
+    ctx.fillRect(cx - barW / 4, 2, barW / 2, 3);
+  }
 
   ctx.font = font;
-  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle =
-    style === "own" || style === "harbor"
-      ? "#f7de9e"
-      : style === "portal"
-        ? "#b7f3ff"
-        : style === "monster"
-          ? "#c9f7e1"
-          : "#eef5f2";
-  ctx.fillText(text, canvas.width / 2, hasBar ? 18 : 21);
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "rgba(8, 12, 16, 0.96)";
+
+  const textY = style === "boss" ? 24 : 18;
+  const tagMatch =
+    (style === "own" || style === "other") ? /^(\[[A-Z0-9]{2,4}\] )(.*)$/.exec(text) : null;
+
+  if (tagMatch) {
+    const tagPart = tagMatch[1];
+    const namePart = tagMatch[2];
+    const totalW = ctx.measureText(text).width;
+    const tagW = ctx.measureText(tagPart).width;
+    const startX = cx - totalW / 2;
+    ctx.textAlign = "left";
+    ctx.strokeText(tagPart, startX, textY);
+    ctx.fillStyle = "#ffda5c";
+    ctx.fillText(tagPart, startX, textY);
+    ctx.strokeText(namePart, startX + tagW, textY);
+    ctx.fillStyle = style === "own" ? "#fff6d6" : "#ffffff";
+    ctx.fillText(namePart, startX + tagW, textY);
+  } else {
+    ctx.textAlign = "center";
+    ctx.strokeText(text, cx, textY);
+    ctx.fillStyle =
+      style === "own"
+        ? "#ffe896"
+        : style === "other"
+          ? "#ffffff"
+          : style === "boss"
+            ? "#ffb067"
+            : style === "monster"
+              ? "#6ff7c5"
+              : "#7be8f2";
+    ctx.fillText(text, cx, textY);
+  }
 
   if (hasBar) {
     const ratio = Math.max(0, Math.min(1, hpRatio));
-    const bx = 10;
-    const bw = canvas.width - 20;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-    ctx.fillRect(bx, 33, bw, 8);
-    ctx.fillStyle =
-      style === "own"
-        ? "#6fd47b"
-        : style === "monster"
-          ? "#48c48c"
-          : style === "npc_aggro"
-            ? "#dc4b3c"
-            : "#e39c46";
-    ctx.fillRect(bx, 33, Math.round(bw * ratio), 8);
+    const bx = Math.round(cx - barW / 2);
+    const by = style === "boss" ? 41 : 33;
+    ctx.fillStyle = "#080c10";
+    ctx.fillRect(bx - 2, by - 2, barW + 4, 12);
+    ctx.fillStyle = "rgba(22, 26, 30, 0.85)";
+    ctx.fillRect(bx, by, barW, 8);
+    ctx.fillStyle = hpBarColor(ratio);
+    ctx.fillRect(bx, by, Math.round(barW * ratio), 8);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -313,9 +416,27 @@ function clampZoom(value: number): number {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100));
 }
 
+const HOTKEY_AMMO: readonly AmmoTypeId[] = [
+  "round_shot",
+  "chain_shot",
+  "grapeshot",
+  "incendiary_shot",
+  "ap_shot",
+  "bronze_harpoon",
+  "barbed_harpoon",
+];
+const RULER_COLS = ["01", "02", "03", "04", "05", "06", "07", "08"] as const;
+const RULER_ROWS = ["AA", "AB", "AC", "AD", "AE"] as const;
+
 export function SeaChart({
   room,
   combatEvents,
+  lockedTarget,
+  viewportRectRef,
+  onSelectAmmo,
+  topRightOverlay,
+  bottomCenterOverlay,
+  bottomRightOverlay,
   onMove,
   onSelectTarget,
   onSetCombatMode,
@@ -324,13 +445,22 @@ export function SeaChart({
 }: {
   room: RefObject<GameRoom | null>;
   combatEvents: RefObject<CombatEvent[]>;
+  lockedTarget?: LockedTargetBadge | null;
+  viewportRectRef?: RefObject<SVGRectElement | null>;
+  onSelectAmmo?: (ammoType: AmmoTypeId) => void;
+  topRightOverlay?: ReactNode;
+  bottomCenterOverlay?: ReactNode;
+  bottomRightOverlay?: ReactNode;
   onMove: (point: Point) => void;
   onSelectTarget: (targetId: string | null) => void;
   onSetCombatMode: (mode: CombatMode) => void;
   onBoardTarget: () => void;
   onToggleRepair: () => void;
 }) {
+  const chartRef = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const viewportRefHolder = useRef(viewportRectRef);
+  viewportRefHolder.current = viewportRectRef;
   const lastKey = useRef(0);
   const targetZoomRef = useRef(MIN_ZOOM);
   const [ready, setReady] = useState(false);
@@ -382,10 +512,15 @@ export function SeaChart({
     const hemiLight = new THREE.HemisphereLight(0xd9eff6, 0x164149, 1.38);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff1d2, 1.55);
+    const sunLight = new THREE.DirectionalLight(0xfff1d2, 1.85);
     sunLight.position.set(centerX + 560, 1300, centerZ + 440);
     sunLight.target.position.set(centerX, 0, centerZ);
     scene.add(sunLight, sunLight.target);
+
+    const rimLight = new THREE.DirectionalLight(0x9be2ff, 0.55);
+    rimLight.position.set(centerX - 520, 900, centerZ - 480);
+    rimLight.target.position.set(centerX, 0, centerZ);
+    scene.add(rimLight, rimLight.target);
 
     const sharedGeometries: THREE.BufferGeometry[] = [];
     const sharedMaterials: THREE.Material[] = [];
@@ -410,9 +545,9 @@ export function SeaChart({
     const oceanMat = new THREE.MeshStandardMaterial({
       map: colorMap,
       bumpMap,
-      bumpScale: 1.8,
-      roughness: 0.48,
-      metalness: 0.06,
+      bumpScale: 2.6,
+      roughness: 0.34,
+      metalness: 0.12,
     });
     const ocean = new THREE.Mesh(oceanGeo, oceanMat);
     ocean.position.set(centerX, 0, centerZ);
@@ -468,36 +603,43 @@ export function SeaChart({
     sharedGeometries.push(markerGeo);
     sharedMaterials.push(markerMat);
 
-    // Selection & weapon rings
-    const ownRingGeo = new THREE.RingGeometry(23, 27, 32);
+    // Classic dashed selection & target rings
+    const dashedRingTex = createDashedRingTexture();
+    sharedTextures.push(dashedRingTex);
+
+    const ownRingGeo = new THREE.PlaneGeometry(66, 66);
     ownRingGeo.rotateX(-Math.PI / 2);
     const ownRingMat = new THREE.MeshBasicMaterial({
-      color: 0xf1d082,
+      map: dashedRingTex,
+      color: 0x63e878,
       transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
+      opacity: 0.78,
+      depthWrite: false,
     });
-    const aggroRingGeo = new THREE.RingGeometry(22, 26, 32);
+    const aggroRingGeo = new THREE.PlaneGeometry(66, 66);
     aggroRingGeo.rotateX(-Math.PI / 2);
     const aggroRingMat = new THREE.MeshBasicMaterial({
-      color: 0xdc4b3c,
+      map: dashedRingTex,
+      color: 0xf23828,
       transparent: true,
-      opacity: 0.6,
-      side: THREE.DoubleSide,
+      opacity: 0.86,
+      depthWrite: false,
     });
     const passiveNpcRingMat = new THREE.MeshBasicMaterial({
-      color: 0xe39c46,
+      map: dashedRingTex,
+      color: 0xe8a840,
       transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
+      opacity: 0.6,
+      depthWrite: false,
     });
-    const targetLockGeo = new THREE.RingGeometry(28, 34, 32);
+    const targetLockGeo = new THREE.PlaneGeometry(76, 76);
     targetLockGeo.rotateX(-Math.PI / 2);
     const targetLockMat = new THREE.MeshBasicMaterial({
-      color: 0xff6f4c,
+      map: dashedRingTex,
+      color: 0xffe347,
       transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
+      opacity: 0.96,
+      depthWrite: false,
     });
     const targetLockRing = new THREE.Mesh(targetLockGeo, targetLockMat);
     targetLockRing.visible = false;
@@ -579,48 +721,120 @@ export function SeaChart({
     sharedGeometries.push(lockboxGeo);
     sharedMaterials.push(lockboxMat);
 
-    // Cannonball & Harpoon InstancedMesh pools
-    const cannonballGeo = new THREE.SphereGeometry(3.4, 8, 8);
+    // Cannonball & Harpoon InstancedMesh pools (ammo-colored volleys)
+    const cannonballGeo = new THREE.SphereGeometry(4.2, 8, 8);
     const cannonballMat = new THREE.MeshStandardMaterial({
-      color: 0x22201f,
-      emissive: 0xc25b1a,
-      emissiveIntensity: 0.65,
-      roughness: 0.4,
+      color: 0xffffff,
+      emissive: 0xcccccc,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
     });
     const cannonballMesh = new THREE.InstancedMesh(cannonballGeo, cannonballMat, PROJ_POOL_SIZE);
     cannonballMesh.frustumCulled = false;
 
-    const harpoonGeo = new THREE.ConeGeometry(2.2, 16, 6);
+    const harpoonGeo = new THREE.ConeGeometry(2.4, 17, 6);
     harpoonGeo.rotateX(Math.PI / 2);
     const harpoonMat = new THREE.MeshStandardMaterial({
       color: 0x72f0c3,
       emissive: 0x1c7d5e,
-      emissiveIntensity: 0.7,
-      roughness: 0.3,
+      emissiveIntensity: 0.75,
+      roughness: 0.28,
     });
     const harpoonMesh = new THREE.InstancedMesh(harpoonGeo, harpoonMat, PROJ_POOL_SIZE);
     harpoonMesh.frustumCulled = false;
 
+    const tempColor = new THREE.Color(0xffc252);
     const projPool: ProjectileState[] = [];
     for (let i = 0; i < PROJ_POOL_SIZE; i++) {
       projPool.push({
         active: false,
         kind: "cannon",
+        colorHex: 0xffc252,
         fromX: 0,
         fromZ: 0,
         toX: 0,
         toZ: 0,
         age: 0,
         duration: 0.45,
+        smokeAccum: 0,
       });
       cannonballMesh.setMatrixAt(i, hiddenMatrix);
+      cannonballMesh.setColorAt(i, tempColor);
       harpoonMesh.setMatrixAt(i, hiddenMatrix);
     }
     cannonballMesh.instanceMatrix.needsUpdate = true;
+    if (cannonballMesh.instanceColor) cannonballMesh.instanceColor.needsUpdate = true;
     harpoonMesh.instanceMatrix.needsUpdate = true;
     scene.add(cannonballMesh, harpoonMesh);
     sharedGeometries.push(cannonballGeo, harpoonGeo);
     sharedMaterials.push(cannonballMat, harpoonMat);
+
+    // Broadside smoke & muzzle flash InstancedMesh pool
+    const smokeGeo = new THREE.SphereGeometry(5.2, 7, 6);
+    const smokeMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, SMOKE_POOL_SIZE);
+    smokeMesh.frustumCulled = false;
+    const smokePool: SmokePuff[] = [];
+    tempColor.setHex(0xeaf0f4);
+    for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+      smokePool.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vy: 0,
+        age: 0,
+        duration: 0.75,
+        startScale: 0.5,
+        endScale: 1.8,
+        colorHex: 0xeaf0f4,
+      });
+      smokeMesh.setMatrixAt(i, hiddenMatrix);
+      smokeMesh.setColorAt(i, tempColor);
+    }
+    smokeMesh.instanceMatrix.needsUpdate = true;
+    if (smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
+    scene.add(smokeMesh);
+    sharedGeometries.push(smokeGeo);
+    sharedMaterials.push(smokeMat);
+
+    // Hull fire InstancedMesh pool
+    const fireGeo = new THREE.ConeGeometry(4.2, 11, 6);
+    const fireMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const fireMesh = new THREE.InstancedMesh(fireGeo, fireMat, FIRE_POOL_SIZE);
+    fireMesh.frustumCulled = false;
+    const firePool: FirePuff[] = [];
+    tempColor.setHex(0xff6a1a);
+    for (let i = 0; i < FIRE_POOL_SIZE; i++) {
+      firePool.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vy: 0,
+        age: 0,
+        duration: 0.55,
+        startScale: 1,
+        colorHex: 0xff6a1a,
+      });
+      fireMesh.setMatrixAt(i, hiddenMatrix);
+      fireMesh.setColorAt(i, tempColor);
+    }
+    fireMesh.instanceMatrix.needsUpdate = true;
+    if (fireMesh.instanceColor) fireMesh.instanceColor.needsUpdate = true;
+    scene.add(fireMesh);
+    sharedGeometries.push(fireGeo);
+    sharedMaterials.push(fireMat);
 
     // Hit / Splash expanding ring bursts InstancedMesh pool
     const splashGeo = new THREE.RingGeometry(8, 12, 20);
@@ -647,6 +861,8 @@ export function SeaChart({
     let wakeCursor = 0;
     let projCursor = 0;
     let splashCursor = 0;
+    let smokeCursor = 0;
+    let fireCursor = 0;
     const tempMatrix = new THREE.Matrix4();
     const tempPos = new THREE.Vector3();
     const tempQuat = new THREE.Quaternion();
@@ -664,24 +880,73 @@ export function SeaChart({
       puff.age = 0;
     }
 
+    function spawnSmoke(
+      x: number,
+      y: number,
+      z: number,
+      colorHex: number,
+      startScale = 0.55,
+      endScale = 1.9,
+      duration = 0.75,
+      vy = 14,
+    ) {
+      const s = smokePool[smokeCursor];
+      smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
+      s.active = true;
+      s.x = x;
+      s.y = y;
+      s.z = z;
+      s.vy = vy;
+      s.age = 0;
+      s.duration = duration;
+      s.startScale = startScale;
+      s.endScale = endScale;
+      s.colorHex = colorHex;
+    }
+
+    function spawnFire(x: number, y: number, z: number, colorHex: number, startScale = 1.0) {
+      const f = firePool[fireCursor];
+      fireCursor = (fireCursor + 1) % FIRE_POOL_SIZE;
+      f.active = true;
+      f.x = x;
+      f.y = y;
+      f.z = z;
+      f.vy = 22;
+      f.age = 0;
+      f.duration = 0.45 + Math.random() * 0.25;
+      f.startScale = startScale;
+      f.colorHex = colorHex;
+    }
+
     function spawnProjectile(
       kind: "cannon" | "harpoon",
       fromX: number,
       fromZ: number,
       toX: number,
       toZ: number,
+      ammoType?: string,
     ) {
       const p = projPool[projCursor];
+      const slot = projCursor;
       projCursor = (projCursor + 1) % PROJ_POOL_SIZE;
       p.active = true;
       p.kind = kind;
+      p.colorHex = ammoColorHex(ammoType);
       p.fromX = fromX;
       p.fromZ = fromZ;
       p.toX = toX;
       p.toZ = toZ;
       p.age = 0;
+      p.smokeAccum = 0;
       const dist = Math.hypot(toX - fromX, toZ - fromZ);
       p.duration = kind === "harpoon" ? Math.max(0.18, dist / 650) : Math.max(0.24, dist / 460);
+      if (kind === "cannon") {
+        tempColor.setHex(p.colorHex);
+        cannonballMesh.setColorAt(slot, tempColor);
+        if (cannonballMesh.instanceColor) cannonballMesh.instanceColor.needsUpdate = true;
+        spawnSmoke(fromX + (Math.random() - 0.5) * 10, 12, fromZ + (Math.random() - 0.5) * 10, 0xffe28a, 0.7, 1.8, 0.32, 10);
+        spawnSmoke(fromX + (Math.random() - 0.5) * 14, 14, fromZ + (Math.random() - 0.5) * 14, 0xf2f4f5, 0.6, 2.1, 0.62, 16);
+      }
     }
 
     function spawnSplash(x: number, z: number, color: "hit" | "loot") {
@@ -735,6 +1000,7 @@ export function SeaChart({
       { root: THREE.Group; fallback: THREE.Mesh; assetId: ModelAssetId; loaded: boolean }
     >();
     const portalRings: THREE.Mesh[] = [];
+    const surfRings: THREE.Mesh[] = [];
     let territoryRingMat: THREE.MeshBasicMaterial | null = null;
     let territoryLanternMat: THREE.MeshStandardMaterial | null = null;
     let territoryLabelSprite: THREE.Sprite | null = null;
@@ -746,6 +1012,7 @@ export function SeaChart({
       while (mapGroup.children.length > 0) mapGroup.remove(mapGroup.children[0]);
       islandGroups.clear();
       portalRings.length = 0;
+      surfRings.length = 0;
       territoryRingMat = null;
       territoryLanternMat = null;
       territoryLabelSprite = null;
@@ -771,6 +1038,41 @@ export function SeaChart({
       currentMapId = mapId;
       const mapDef = MAPS[mapId];
       oceanMat.color.setHex(mapDef.waterTintHex);
+      const deepBg = new THREE.Color(mapDef.waterTintHex).multiplyScalar(0.32);
+      scene.background = deepBg;
+      abyssMat.color.copy(deepBg);
+      sunLight.color.setHex(
+        mapId === "2-2" ? 0xdff2ff : mapId === "3-1" ? 0xffd9b0 : 0xfff1d2,
+      );
+
+      if (mapId === "2-2") {
+        const floeGeo = new THREE.CylinderGeometry(28, 32, 3, 6);
+        const floeMat = new THREE.MeshStandardMaterial({
+          color: 0xe6f4fb,
+          roughness: 0.72,
+          metalness: 0.04,
+        });
+        const floeSpots: Array<[number, number, number]> = [
+          [460, 140, 1.05],
+          [960, 140, 0.85],
+          [1380, 170, 1.2],
+          [1450, 340, 0.78],
+          [420, 700, 1.0],
+          [720, 860, 1.1],
+          [1100, 880, 0.9],
+          [1410, 820, 1.15],
+        ];
+        for (let i = 0; i < floeSpots.length; i++) {
+          const [fx, fz, fs] = floeSpots[i];
+          const floe = new THREE.Mesh(floeGeo, floeMat);
+          floe.position.set(fx, 0.45, fz);
+          floe.scale.set(fs, 1, fs * 0.85);
+          floe.rotation.y = i * 0.72;
+          mapGroup.add(floe);
+        }
+        mapGeometries.push(floeGeo);
+        mapMaterials.push(floeMat);
+      }
 
       for (const island of mapDef.islands) {
         const root = new THREE.Group();
@@ -795,20 +1097,22 @@ export function SeaChart({
         mapMaterials.push(safeMat);
 
         const shoreGeo = new THREE.RingGeometry(
-          island.collisionRadius - 2,
-          island.collisionRadius + 1,
+          island.collisionRadius - 3,
+          island.collisionRadius + 8,
           48,
         );
         shoreGeo.rotateX(-Math.PI / 2);
         const shoreMat = new THREE.MeshBasicMaterial({
-          color: 0xcfe8e4,
+          color: 0xdff8f5,
           transparent: true,
-          opacity: 0.3,
+          opacity: 0.42,
           side: THREE.DoubleSide,
+          depthWrite: false,
         });
         const shoreRing = new THREE.Mesh(shoreGeo, shoreMat);
         shoreRing.position.y = 0.38;
         root.add(shoreRing);
+        surfRings.push(shoreRing);
         mapGeometries.push(shoreGeo);
         mapMaterials.push(shoreMat);
 
@@ -1130,8 +1434,8 @@ export function SeaChart({
       );
       const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
-      applyLabelScale(label, labelTexture, 30);
-      label.position.set(0, 62, 0);
+      applyLabelScale(label, labelTexture, 28);
+      label.position.set(0, 6, 30);
       label.renderOrder = 10;
       root.add(label);
 
@@ -1151,6 +1455,7 @@ export function SeaChart({
         phase: entityCounter++ * 1.7,
         yaw: Math.PI / 2,
         wakeTimer: 0,
+        fireTimer: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
         name,
@@ -1189,16 +1494,16 @@ export function SeaChart({
       const hull = createBlockoutHull("npc");
       root.add(hull);
 
-      const displayName = tier >= 3 ? `[EVENT] ${name}` : name;
+      const displayName = name;
       const labelTexture = createLabelTexture(
         displayName,
-        aggressive ? "npc_aggro" : "npc",
+        tier >= 3 ? "boss" : aggressive ? "npc_aggro" : "npc",
         maxHp > 0 ? hp / maxHp : 1,
       );
       const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
-      applyLabelScale(label, labelTexture, tier >= 3 ? 32 : 28);
-      label.position.set(0, tier >= 3 ? 68 : 58, 0);
+      applyLabelScale(label, labelTexture, tier >= 3 ? 34 : 26);
+      label.position.set(0, 6, tier >= 3 ? 38 : 30);
       label.renderOrder = 10;
       root.add(label);
 
@@ -1219,6 +1524,7 @@ export function SeaChart({
         phase: entityCounter++ * 1.3,
         yaw: Math.PI / 2,
         wakeTimer: 0,
+        fireTimer: 0,
         lastHp: Math.round(hp),
         lastMaxHp: Math.round(maxHp),
       };
@@ -1249,8 +1555,8 @@ export function SeaChart({
       const labelTexture = createLabelTexture(name, "monster", maxHp > 0 ? hp / maxHp : 1);
       const labelMaterial = new THREE.SpriteMaterial({ map: labelTexture, depthTest: false });
       const label = new THREE.Sprite(labelMaterial);
-      applyLabelScale(label, labelTexture, 28);
-      label.position.set(0, 48, 0);
+      applyLabelScale(label, labelTexture, 26);
+      label.position.set(0, 6, 26);
       label.renderOrder = 10;
       root.add(label);
 
@@ -1372,7 +1678,7 @@ export function SeaChart({
 
     function handlePointerDown(event: PointerEvent) {
       if (event.button !== 0) return;
-      target!.focus();
+      chartRef.current?.focus();
       const rect = renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1470,15 +1776,18 @@ export function SeaChart({
         while (queued.length > 0) {
           const ev = queued.shift()!;
           if (ev.type === "shot") {
-            spawnProjectile(ev.weapon, ev.fromX, ev.fromY, ev.toX, ev.toY);
+            spawnProjectile(ev.weapon, ev.fromX, ev.fromY, ev.toX, ev.toY, ev.ammoType);
             spawnSplash(ev.toX, ev.toY, "hit");
+            if (ev.weapon === "cannon") {
+              spawnSmoke(ev.toX, 16, ev.toY, 0xffffff, 0.75, 2.2, 0.45, 18);
+            }
             if (ev.weapon === "harpoon") seaAudio.playHarpoon();
             else seaAudio.playCannon();
             spawnPopup(
               ev.toX,
               ev.toY,
               `-${ev.damage}${ev.sunk ? "!" : ""}`,
-              ev.weapon === "harpoon" ? "#72f0c3" : "#ff9b70",
+              ev.weapon === "harpoon" ? "#60f7be" : "#ff3528",
             );
           } else if (ev.type === "board") {
             spawnSplash(ev.toX, ev.toY, "loot");
@@ -1487,12 +1796,14 @@ export function SeaChart({
               ev.toX,
               ev.toY,
               `Boarded! -${ev.damage}`,
-              "#f7d469",
+              "#ffd94e",
               78,
             );
           } else if (ev.type === "burn") {
             spawnSplash(ev.x, ev.y, "hit");
-            spawnPopup(ev.x, ev.y, `-${ev.damage} Burn${ev.sunk ? "!" : ""}`, "#ff732e", 72);
+            spawnFire(ev.x + (Math.random() - 0.5) * 14, 10, ev.y + (Math.random() - 0.5) * 14, 0xff6a1a, 1.3);
+            spawnFire(ev.x + (Math.random() - 0.5) * 10, 12, ev.y + (Math.random() - 0.5) * 10, 0xffc63b, 0.95);
+            spawnPopup(ev.x, ev.y, `-${ev.damage} Burn${ev.sunk ? "!" : ""}`, "#ff8424", 72);
           } else if (ev.type === "loot") {
             spawnSplash(ev.x, ev.y, "loot");
             seaAudio.playLoot();
@@ -1503,7 +1814,7 @@ export function SeaChart({
                 : ev.xp > 0
                   ? `+${ev.gold}g${dbSuffix} · +${ev.xp} XP`
                   : `+${ev.gold}g${dbSuffix}`;
-            spawnPopup(ev.x, ev.y, msg, ev.kind === "lockbox" ? "#d99bff" : "#f7d469", 56);
+            spawnPopup(ev.x, ev.y, msg, ev.kind === "lockbox" ? "#d99bff" : "#ffd94e", 56);
           } else if (ev.type === "repair") {
             seaAudio.playRepair();
             spawnPopup(ev.x, ev.y, `+${ev.healed} HP`, "#7ce087", 54);
@@ -1521,7 +1832,9 @@ export function SeaChart({
         buildMapScenery(activeMapId);
       }
       const portalPulse = 1 + Math.sin(elapsed * 3.5) * 0.08;
-      for (const ring of portalRings) ring.scale.set(portalPulse, portalPulse, 1);
+      for (const ring of portalRings) ring.scale.set(portalPulse, 1, portalPulse);
+      const surfPulse = 1 + Math.sin(elapsed * 2.1) * 0.035;
+      for (const ring of surfRings) ring.scale.set(surfPulse, 1, surfPulse);
 
       const mapTerritory = MAPS[activeMapId].territory;
       if (mapTerritory && state && territoryLabelSprite && territoryLabelMat && territoryRingMat && territoryLanternMat) {
@@ -1620,7 +1933,26 @@ export function SeaChart({
             );
             view.labelMaterial.map = view.labelTexture;
             view.labelMaterial.needsUpdate = true;
-            applyLabelScale(view.label, view.labelTexture, 30);
+            applyLabelScale(view.label, view.labelTexture, 28);
+          }
+
+          if (ship.hp > 0 && ship.maxHp > 0 && ship.hp / ship.maxHp <= 0.55) {
+            view.fireTimer += delta;
+            if (view.fireTimer >= 0.14) {
+              view.fireTimer = 0;
+              const jx = (Math.random() - 0.5) * 14;
+              const jz = (Math.random() - 0.5) * 14;
+              spawnFire(
+                view.root.position.x + jx,
+                10,
+                view.root.position.z + jz,
+                Math.random() < 0.45 ? 0xffc63b : 0xff6a1a,
+                0.9 + Math.random() * 0.4,
+              );
+              if (Math.random() < 0.55) {
+                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x4b4642, 0.5, 1.5, 0.85, 20);
+              }
+            }
           }
 
           const moveDx = ship.destinationX - view.root.position.x;
@@ -1690,12 +2022,31 @@ export function SeaChart({
             view.labelTexture.dispose();
             view.labelTexture = createLabelTexture(
               view.name,
-              npc.aggressive ? "npc_aggro" : "npc",
+              npc.tier >= 3 ? "boss" : npc.aggressive ? "npc_aggro" : "npc",
               npc.maxHp > 0 ? npc.hp / npc.maxHp : 1,
             );
             view.labelMaterial.map = view.labelTexture;
             view.labelMaterial.needsUpdate = true;
-            applyLabelScale(view.label, view.labelTexture, npc.tier >= 3 ? 32 : 28);
+            applyLabelScale(view.label, view.labelTexture, npc.tier >= 3 ? 34 : 26);
+          }
+
+          if (npc.hp > 0 && npc.maxHp > 0 && npc.hp / npc.maxHp <= 0.55) {
+            view.fireTimer += delta;
+            if (view.fireTimer >= 0.16) {
+              view.fireTimer = 0;
+              const jx = (Math.random() - 0.5) * 14;
+              const jz = (Math.random() - 0.5) * 14;
+              spawnFire(
+                view.root.position.x + jx,
+                10,
+                view.root.position.z + jz,
+                Math.random() < 0.4 ? 0xffc63b : 0xff6a1a,
+                0.85 + Math.random() * 0.45,
+              );
+              if (Math.random() < 0.55) {
+                spawnSmoke(view.root.position.x + jx, 18, view.root.position.z + jz, 0x4b4642, 0.5, 1.5, 0.85, 20);
+              }
+            }
           }
 
           const moveDx = npc.destinationX - view.root.position.x;
@@ -1794,16 +2145,17 @@ export function SeaChart({
         }
       }
       if (lockPos && lockKind) {
-        const pulse = 1 + Math.sin(elapsed * 6) * 0.1;
+        const pulse = 1 + Math.sin(elapsed * 5.5) * 0.08;
         targetLockRing.visible = true;
         targetLockRing.position.set(lockPos.x, 0.58, lockPos.y);
-        targetLockRing.scale.set(pulse, pulse, 1);
-        targetLockMat.color.setHex(lockKind === "monster" ? 0x55e0a2 : 0xff6f4c);
+        targetLockRing.scale.set(pulse, 1, pulse);
+        targetLockRing.rotation.y = elapsed * 0.55;
+        targetLockMat.color.setHex(lockKind === "monster" ? 0x6ff7c5 : 0xffe347);
 
         const r = lockKind === "monster" ? COMBAT.harpoonRange : COMBAT.cannonRange;
         rangeRing.visible = true;
         rangeRing.position.set(ownX, 0.36, ownZ);
-        rangeRing.scale.set(r, r, 1);
+        rangeRing.scale.set(r, 1, r);
         rangeRingMat.color.setHex(lockKind === "monster" ? 0x48c48c : 0xd8b46f);
       } else {
         targetLockRing.visible = false;
@@ -1862,6 +2214,13 @@ export function SeaChart({
         const z = p.fromZ + (p.toZ - p.fromZ) * t;
         const arc = p.kind === "cannon" ? Math.sin(t * Math.PI) * 52 : Math.sin(t * Math.PI) * 14;
         const y = 12 + arc;
+        if (p.kind === "cannon") {
+          p.smokeAccum += delta;
+          if (p.smokeAccum >= 0.045) {
+            p.smokeAccum = 0;
+            spawnSmoke(x, y, z, 0xeaf0f4, 0.45, 1.55, 0.72, 12);
+          }
+        }
         const yaw = Math.atan2(p.toX - p.fromX, p.toZ - p.fromZ);
         tempPos.set(x, y, z);
         tempEuler.set(0, yaw, 0);
@@ -1880,6 +2239,59 @@ export function SeaChart({
         cannonballMesh.instanceMatrix.needsUpdate = true;
         harpoonMesh.instanceMatrix.needsUpdate = true;
       }
+
+      // Update smoke & muzzle flash puffs
+      let smokeDirty = false;
+      let smokeColorDirty = false;
+      tempQuat.identity();
+      for (let i = 0; i < SMOKE_POOL_SIZE; i++) {
+        const s = smokePool[i];
+        if (!s.active) continue;
+        s.age += delta;
+        smokeDirty = true;
+        if (s.age >= s.duration) {
+          s.active = false;
+          smokeMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = s.age / s.duration;
+        const sc = (s.startScale + (s.endScale - s.startScale) * t) * Math.max(0.05, 1 - t * 0.65);
+        tempPos.set(s.x, s.y + s.vy * s.age, s.z);
+        tempScale.setScalar(sc);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        smokeMesh.setMatrixAt(i, tempMatrix);
+        tempColor.setHex(s.colorHex);
+        smokeMesh.setColorAt(i, tempColor);
+        smokeColorDirty = true;
+      }
+      if (smokeDirty) smokeMesh.instanceMatrix.needsUpdate = true;
+      if (smokeColorDirty && smokeMesh.instanceColor) smokeMesh.instanceColor.needsUpdate = true;
+
+      // Update hull fires
+      let fireDirty = false;
+      let fireColorDirty = false;
+      for (let i = 0; i < FIRE_POOL_SIZE; i++) {
+        const f = firePool[i];
+        if (!f.active) continue;
+        f.age += delta;
+        fireDirty = true;
+        if (f.age >= f.duration) {
+          f.active = false;
+          fireMesh.setMatrixAt(i, hiddenMatrix);
+          continue;
+        }
+        const t = f.age / f.duration;
+        const sc = f.startScale * (1 - t * 0.72);
+        tempPos.set(f.x, f.y + f.vy * f.age, f.z);
+        tempScale.set(sc, sc * 1.25, sc);
+        tempMatrix.compose(tempPos, tempQuat, tempScale);
+        fireMesh.setMatrixAt(i, tempMatrix);
+        tempColor.setHex(f.colorHex);
+        fireMesh.setColorAt(i, tempColor);
+        fireColorDirty = true;
+      }
+      if (fireDirty) fireMesh.instanceMatrix.needsUpdate = true;
+      if (fireColorDirty && fireMesh.instanceColor) fireMesh.instanceColor.needsUpdate = true;
 
       // Update splash bursts
       let splashDirty = false;
@@ -1970,6 +2382,19 @@ export function SeaChart({
       camera.lookAt(focusX, 0, focusZ);
       if (projectionChanged) camera.updateProjectionMatrix();
 
+      // Update live camera-viewport rectangle inside the Minimap (zero React re-renders)
+      const rectEl = viewportRefHolder.current?.current;
+      if (rectEl) {
+        const visW = Math.min(SEA.width, (baseHalfW * 2) / camera.zoom);
+        const visH = Math.min(SEA.height, (baseHalfH * 2) / camera.zoom / sinTheta);
+        const vx = Math.max(0, Math.min(SEA.width - visW, focusX - visW / 2));
+        const vz = Math.max(0, Math.min(SEA.height - visH, focusZ - visH / 2));
+        rectEl.setAttribute("x", vx.toFixed(1));
+        rectEl.setAttribute("y", vz.toFixed(1));
+        rectEl.setAttribute("width", visW.toFixed(1));
+        rectEl.setAttribute("height", visH.toFixed(1));
+      }
+
       renderer.render(scene, camera);
     });
 
@@ -2006,15 +2431,27 @@ export function SeaChart({
   return (
     <div
       id="ocean-chart"
-      ref={host}
+      ref={chartRef}
       tabIndex={0}
       role="application"
-      aria-label="Sea chart. Click water to sail or enemies to lock. Arrow keys steer. F fires cannons, H launches harpoons, R repairs hull, Escape clears target."
+      aria-label="Sea chart. Click water to sail or enemies to lock. Arrow keys steer. 1–7 switch ammo, F fires cannons, H launches harpoons, B boards, R repairs hull, Escape clears target."
       aria-describedby="chart-help"
       onKeyDown={event => {
         const gameRoom = room.current;
         const ship = gameRoom?.state?.ships?.get(gameRoom.sessionId);
         if (!ship) return;
+
+        const keyNum = Number(event.key);
+        if (
+          event.key.length === 1 &&
+          Number.isInteger(keyNum) &&
+          keyNum >= 1 &&
+          keyNum <= HOTKEY_AMMO.length
+        ) {
+          event.preventDefault();
+          onSelectAmmo?.(HOTKEY_AMMO[keyNum - 1]);
+          return;
+        }
 
         if (event.key === "f" || event.key === "F") {
           event.preventDefault();
@@ -2066,39 +2503,90 @@ export function SeaChart({
         });
       }}
     >
+      <div className="ocean-canvas-stage" ref={host} />
+      <div className="chart-ruler-top" aria-hidden="true">
+        {RULER_COLS.map(col => (
+          <span key={col}>{col}</span>
+        ))}
+      </div>
+      <div className="chart-ruler-left" aria-hidden="true">
+        {RULER_ROWS.map(row => (
+          <span key={row}>{row}</span>
+        ))}
+      </div>
+      {lockedTarget && (
+        <div className="chart-target-plaque" aria-hidden="true">
+          <div className="chart-target-plaque-row">
+            <strong>{lockedTarget.name}</strong>
+            <span className="chart-target-plaque-hp">
+              {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)}
+            </span>
+          </div>
+          <div className="hp-track">
+            <div
+              className={`hp-fill ${lockedTarget.kind === "monster" ? "hp-monster" : "hp-enemy"}`}
+              style={{
+                width: `${Math.max(0, Math.min(100, (lockedTarget.hp / Math.max(1, lockedTarget.maxHp)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
       <div
-        className="zoom-controls"
-        role="group"
-        aria-label="Camera zoom controls"
+        className="chart-top-right-dock"
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <button
-          type="button"
-          aria-label="Zoom out"
-          onClick={() => setZoom(targetZoomRef.current - ZOOM_STEP)}
-        >
-          −
-        </button>
-        <span id="zoom-level" aria-live="polite">
-          {zoomLabel}
-        </span>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          onClick={() => setZoom(targetZoomRef.current + ZOOM_STEP)}
-        >
-          +
-        </button>
-        <button type="button" aria-label="Reset zoom to fit map" onClick={() => setZoom(MIN_ZOOM)}>
-          Fit
-        </button>
+        {topRightOverlay}
+        <div className="zoom-controls" role="group" aria-label="Camera zoom controls">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            onClick={() => setZoom(targetZoomRef.current - ZOOM_STEP)}
+          >
+            −
+          </button>
+          <span id="zoom-level" aria-live="polite">
+            {zoomLabel}
+          </span>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            onClick={() => setZoom(targetZoomRef.current + ZOOM_STEP)}
+          >
+            +
+          </button>
+          <button type="button" aria-label="Zoom to ship view" onClick={() => setZoom(2.0)}>
+            Ship
+          </button>
+          <button type="button" aria-label="Reset zoom to fit map" onClick={() => setZoom(MIN_ZOOM)}>
+            Fit
+          </button>
+        </div>
       </div>
+      {bottomCenterOverlay && (
+        <div
+          className="chart-bottom-center-dock"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+        >
+          {bottomCenterOverlay}
+        </div>
+      )}
+      {bottomRightOverlay && (
+        <div
+          className="chart-bottom-right-dock"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}
+        >
+          {bottomRightOverlay}
+        </div>
+      )}
       <p id="chart-help" className="chart-help">
         {failed
           ? "Sea chart unavailable. You can still sail using the coordinate controls."
           : ready
-            ? "Click enemies to lock (F: Cannons · H: Harpoons · B: Board · R: Repair). Cross cyan Sea Gates to reach new sectors."
+            ? "Click enemies to lock (1–7: Ammo · F: Cannons · H: Harpoons · B: Board · R: Repair). Cross cyan Sea Gates to reach new sectors."
             : "Preparing the sea chart…"}
       </p>
     </div>

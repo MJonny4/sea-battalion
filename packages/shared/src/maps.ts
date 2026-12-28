@@ -80,7 +80,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "Haven Reach",
     region: "Gold Coast",
     pvpMode: "none",
-    waterTintHex: 0xffffff,
+    waterTintHex: 0x1c9699,
     glitterGoldRange: [15, 25],
     islands: MAP_1_1_ISLANDS,
     portals: [
@@ -177,7 +177,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "Driftwood Shoals",
     region: "Storm Reef",
     pvpMode: "none",
-    waterTintHex: 0xc8e4e8,
+    waterTintHex: 0x1f6fa6,
     glitterGoldRange: [25, 40],
     islands: [
       {
@@ -294,7 +294,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "Marrow Sound",
     region: "Fog Coast",
     pvpMode: "full",
-    waterTintHex: 0xaabcc6,
+    waterTintHex: 0x465c44,
     glitterGoldRange: [35, 55],
     islands: [
       {
@@ -426,7 +426,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "Ironwake Channel",
     region: "Ice Fjords",
     pvpMode: "full",
-    waterTintHex: 0x93b2c4,
+    waterTintHex: 0x1d527a,
     glitterGoldRange: [45, 70],
     islands: [
       {
@@ -552,7 +552,7 @@ export const MAPS: Record<MapId, SeaMapDefinition> = {
     name: "The Cauldron",
     region: "Deep Sea",
     pvpMode: "full",
-    waterTintHex: 0x768f9c,
+    waterTintHex: 0x2f3b31,
     glitterGoldRange: [65, 95],
     islands: [],
     portals: [

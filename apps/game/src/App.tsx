@@ -34,6 +34,86 @@ const HarborPortal = lazy(() =>
   import("./HarborPortal").then(m => ({ default: m.HarborPortal })),
 );
 
+function renderQuickbarIcon(id: string) {
+  switch (id) {
+    case "round_shot":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="6" fill="#c9d0d6" stroke="#1b1b1d" strokeWidth="1.5" />
+          <circle cx="8" cy="8" r="1.6" fill="#ffffff" />
+        </svg>
+      );
+    case "chain_shot":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <line x1="6" y1="10" x2="14" y2="10" stroke="#e4eef2" strokeWidth="2" strokeDasharray="2 1" />
+          <circle cx="5.5" cy="10" r="3.4" fill="#9fb6c4" stroke="#13222b" strokeWidth="1.3" />
+          <circle cx="14.5" cy="10" r="3.4" fill="#9fb6c4" stroke="#13222b" strokeWidth="1.3" />
+        </svg>
+      );
+    case "grapeshot":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="7" cy="12" r="3" fill="#ff9e68" stroke="#2c170f" strokeWidth="1.2" />
+          <circle cx="13" cy="12" r="3" fill="#ff9e68" stroke="#2c170f" strokeWidth="1.2" />
+          <circle cx="10" cy="7" r="3" fill="#ffc48c" stroke="#2c170f" strokeWidth="1.2" />
+        </svg>
+      );
+    case "incendiary_shot":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 2 C13 6 16 8 15 13 A5 5 0 1 1 5 13 C4 9 7 7 10 2 Z" fill="#ff6a1a" stroke="#301205" strokeWidth="1.2" />
+          <circle cx="10" cy="12.5" r="2.7" fill="#ffe16a" />
+        </svg>
+      );
+    case "ap_shot":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <polygon points="10,2 16,10 10,18 4,10" fill="#46d8ff" stroke="#0d2633" strokeWidth="1.3" />
+          <circle cx="10" cy="10" r="2.2" fill="#e6fbff" />
+        </svg>
+      );
+    case "bronze_harpoon":
+    case "barbed_harpoon":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <line x1="4" y1="16" x2="15" y2="5" stroke={id === "barbed_harpoon" ? "#6ff7c5" : "#d8a85f"} strokeWidth="2.2" />
+          <polygon points="17,3 11,4.5 15.5,9" fill={id === "barbed_harpoon" ? "#6ff7c5" : "#f0ca7d"} />
+        </svg>
+      );
+    case "repair":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M8 3h4v5h5v4h-5v5H8v-5H3V8h5z" fill="#e34d3e" stroke="#2c0c09" strokeWidth="1.2" />
+        </svg>
+      );
+    case "cannon":
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M3 12 L15 8 L16 11 L4 15 Z" fill="#d8b46f" stroke="#26190d" strokeWidth="1.2" />
+          <circle cx="8" cy="14" r="2.5" fill="#6b4d2e" stroke="#1e140c" strokeWidth="1" />
+        </svg>
+      );
+    default:
+      return (
+        <svg className="qb-icon" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M4 15 L15 4 M11 4 L15 4 L15 8" fill="none" stroke="#f4d898" strokeWidth="2" />
+          <circle cx="6" cy="14" r="2" fill="#f4d898" />
+        </svg>
+      );
+  }
+}
+
+const SHORT_AMMO_LABELS: Record<AmmoTypeId, string> = {
+  round_shot: "Round",
+  chain_shot: "Chain",
+  grapeshot: "Grape",
+  incendiary_shot: "Fire",
+  ap_shot: "AP",
+  bronze_harpoon: "Bronze",
+  barbed_harpoon: "Barbed",
+};
+
 export type GameRoom = Room<unknown, SeaState>;
 
 interface Captain extends Point {
@@ -89,6 +169,7 @@ interface GlitterSummary extends Point {
 export function App() {
   const room = useRef<GameRoom | null>(null);
   const combatEvents = useRef<CombatEvent[]>([]);
+  const minimapViewportRef = useRef<SVGRectElement | null>(null);
   const generation = useRef(0);
   const lastMove = useRef(0);
   const lastAuthOptions = useRef<{ name?: string; token?: string }>({});
@@ -759,6 +840,247 @@ export function App() {
                 <SeaChart
                   room={room}
                   combatEvents={combatEvents}
+                  lockedTarget={
+                    lockedTarget
+                      ? {
+                          name: lockedTarget.name,
+                          hp: lockedTarget.hp,
+                          maxHp: lockedTarget.maxHp,
+                          kind: lockedTarget.kind,
+                        }
+                      : null
+                  }
+                  viewportRectRef={minimapViewportRef}
+                  onSelectAmmo={setAmmo}
+                  topRightOverlay={
+                    <Minimap
+                      mapDef={activeMap}
+                      captains={captains}
+                      contacts={minimapContacts}
+                      ownId={own?.id}
+                      disabled={!connected}
+                      onMove={move}
+                      viewportRectRef={minimapViewportRef}
+                      compact
+                    />
+                  }
+                  bottomCenterOverlay={
+                    connected && own ? (
+                      <div className="command-dock" aria-label="Target and weapon controls">
+                        <div className="dock-top-row">
+                          <div className="dock-own-status">
+                            <div className="dock-hp-line">
+                              <span>HP</span>
+                              <strong id="own-hp">
+                                {Math.round(own.hp)} / {Math.round(own.maxHp)} HP
+                              </strong>
+                            </div>
+                            <div className="hp-track" aria-hidden="true">
+                              <div
+                                className="hp-fill hp-own"
+                                style={{
+                                  width: `${Math.max(0, Math.min(100, (own.hp / Math.max(1, own.maxHp)) * 100))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div className="dock-target-summary">
+                            {lockedTarget ? (
+                              <>
+                                <div className="target-line">
+                                  <strong id="locked-target-name">{lockedTarget.name}</strong>
+                                  <span className="target-meta" id="locked-target-hp">
+                                    {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)}{" "}
+                                    HP
+                                  </span>
+                                </div>
+                                <span className="target-status" id="target-status">
+                                  {targetStatus}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="target-status" id="target-status">
+                                No target locked. Select a ship or sea monster to engage.
+                              </span>
+                            )}
+                          </div>
+                          <div className="combat-actions">
+                            <button
+                              type="button"
+                              className={own.combatMode === "cannon" ? "btn-active" : undefined}
+                              disabled={!lockedTarget || lockedTarget.kind === "monster"}
+                              onClick={() =>
+                                setCombatMode(own.combatMode === "cannon" ? "none" : "cannon")
+                              }
+                            >
+                              {renderQuickbarIcon("cannon")}
+                              <span>
+                                {own.combatMode === "cannon" ? "Stop Cannons" : "Fire Cannons"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className={
+                                own.combatMode === "harpoon" ? "btn-active-harpoon" : undefined
+                              }
+                              disabled={!lockedTarget || lockedTarget.kind !== "monster"}
+                              onClick={() =>
+                                setCombatMode(own.combatMode === "harpoon" ? "none" : "harpoon")
+                              }
+                            >
+                              {renderQuickbarIcon("barbed_harpoon")}
+                              <span>
+                                {own.combatMode === "harpoon" ? "Stop Harpoons" : "Launch Harpoons"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              id="board-btn"
+                              disabled={!canBoardNow}
+                              onClick={boardTarget}
+                            >
+                              {renderQuickbarIcon("board")}
+                              <span>Board Ship</span>
+                            </button>
+                            <button
+                              type="button"
+                              id="repair-btn"
+                              className={own.repairing ? "btn-active-repair" : undefined}
+                              onClick={toggleRepair}
+                            >
+                              {renderQuickbarIcon("repair")}
+                              <span>{own.repairing ? "Repairing…" : "Repair Hull"}</span>
+                            </button>
+                            {lockedTarget && (
+                              <button type="button" onClick={() => selectTarget(null)}>
+                                Clear Target
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="ammo-quickbar" aria-label="Ammunition selection">
+                          {(
+                            [
+                              "round_shot",
+                              "chain_shot",
+                              "grapeshot",
+                              "incendiary_shot",
+                              "ap_shot",
+                            ] as AmmoTypeId[]
+                          ).map((ammoId, idx) => {
+                            const spec = AMMO_CATALOG[ammoId];
+                            const stock =
+                              ammoId === "chain_shot"
+                                ? own.chainShotCount
+                                : ammoId === "grapeshot"
+                                  ? own.grapeshotCount
+                                  : ammoId === "incendiary_shot"
+                                    ? own.incendiaryShotCount
+                                    : ammoId === "ap_shot"
+                                      ? own.apShotCount
+                                      : null;
+                            const active = own.ammoType === ammoId;
+                            const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
+                            return (
+                              <button
+                                key={ammoId}
+                                type="button"
+                                aria-label={ariaLabel}
+                                title={ariaLabel}
+                                className={active ? "qb-slot qb-active" : "qb-slot"}
+                                disabled={stock !== null && stock <= 0}
+                                onClick={() => setAmmo(ammoId)}
+                              >
+                                <span className="slot-key" aria-hidden="true">
+                                  {idx + 1}
+                                </span>
+                                {renderQuickbarIcon(ammoId)}
+                                <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                                {stock !== null && <span className="qb-count">{stock}</span>}
+                              </button>
+                            );
+                          })}
+                          {(["bronze_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map(
+                            (ammoId, idx) => {
+                              const spec = AMMO_CATALOG[ammoId];
+                              const stock =
+                                ammoId === "barbed_harpoon" ? own.barbedHarpoonCount : null;
+                              const active = own.harpoonType === ammoId;
+                              const ariaLabel = `${spec.name}${stock !== null ? ` (${stock})` : ""}`;
+                              return (
+                                <button
+                                  key={ammoId}
+                                  type="button"
+                                  aria-label={ariaLabel}
+                                  title={ariaLabel}
+                                  className={active ? "qb-slot qb-active-harpoon" : "qb-slot"}
+                                  disabled={stock !== null && stock <= 0}
+                                  onClick={() => setAmmo(ammoId)}
+                                >
+                                  <span className="slot-key" aria-hidden="true">
+                                    {idx + 6}
+                                  </span>
+                                  {renderQuickbarIcon(ammoId)}
+                                  <span className="qb-label">{SHORT_AMMO_LABELS[ammoId]}</span>
+                                  {stock !== null && <span className="qb-count">{stock}</span>}
+                                </button>
+                              );
+                            },
+                          )}
+                        </div>
+                      </div>
+                    ) : undefined
+                  }
+                  bottomRightOverlay={
+                    connected ? (
+                      <section id="chat-panel" className="chat-overlay" aria-labelledby="chat-heading">
+                        <h2 id="chat-heading" className="chat-overlay-title">
+                          Sea Radio
+                        </h2>
+                        <ul id="chat-messages" className="chat-messages" aria-live="polite">
+                          {chatMessages.length === 0 ? (
+                            <li className="chat-empty">Channel quiet. Hail nearby captains.</li>
+                          ) : (
+                            chatMessages.map(msg => (
+                              <li key={msg.id} className="chat-line">
+                                <span className={`chat-ch chat-${msg.channel}`}>
+                                  {msg.channel === "global" ? "Global" : msg.mapCode}
+                                </span>{" "}
+                                <strong>
+                                  {msg.guildTag ? `[${msg.guildTag}] ` : ""}
+                                  {msg.senderName}:
+                                </strong>{" "}
+                                <span>{msg.text}</span>
+                              </li>
+                            ))
+                          )}
+                        </ul>
+                        <form className="chat-form" onSubmit={submitChat}>
+                          <select
+                            id="chat-channel"
+                            aria-label="Chat channel"
+                            value={chatChannel}
+                            onChange={e => setChatChannel(e.target.value as ChatChannel)}
+                          >
+                            <option value="sector">Sector</option>
+                            <option value="global">Global</option>
+                          </select>
+                          <input
+                            id="chat-input"
+                            type="text"
+                            value={chatInput}
+                            onChange={e => setChatInput(e.target.value)}
+                            maxLength={200}
+                            placeholder="Transmit signal…"
+                            aria-label="Chat message"
+                          />
+                          <button id="chat-send" type="submit">
+                            Send
+                          </button>
+                        </form>
+                      </section>
+                    ) : undefined
+                  }
                   onMove={move}
                   onSelectTarget={selectTarget}
                   onSetCombatMode={setCombatMode}
@@ -767,165 +1089,15 @@ export function App() {
                 />
                 <div className="chart-caption">
                   <p>
-                    Click water to sail, enemies to lock. Keys: Arrows steer · F Cannons · H
-                    Harpoons · B Board · R Repair.
+                    Click water to sail, enemies to lock. Keys: Arrows steer · 1–7 Ammo · F Cannons
+                    · H Harpoons · B Board · R Repair.
                   </p>
                   <span>1600 × 1000 sea units</span>
                 </div>
-
-                {connected && (
-                  <div className="combat-bar" aria-label="Target and weapon controls">
-                    <div className="target-summary">
-                      {lockedTarget ? (
-                        <>
-                          <div className="target-line">
-                            <strong id="locked-target-name">{lockedTarget.name}</strong>
-                            <span className="target-meta" id="locked-target-hp">
-                              {Math.round(lockedTarget.hp)} / {Math.round(lockedTarget.maxHp)} HP
-                            </span>
-                          </div>
-                          <div className="hp-track" aria-hidden="true">
-                            <div
-                              className={`hp-fill ${lockedTarget.kind === "monster" ? "hp-monster" : "hp-enemy"}`}
-                              style={{
-                                width: `${Math.max(0, Math.min(100, (lockedTarget.hp / Math.max(1, lockedTarget.maxHp)) * 100))}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="target-status" id="target-status">
-                            {targetStatus}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="target-status" id="target-status">
-                          No target locked. Select a ship or sea monster to engage.
-                        </span>
-                      )}
-                    </div>
-                    <div className="combat-actions">
-                      <button
-                        type="button"
-                        className={own?.combatMode === "cannon" ? "btn-active" : undefined}
-                        disabled={!lockedTarget || lockedTarget.kind === "monster"}
-                        onClick={() =>
-                          setCombatMode(own?.combatMode === "cannon" ? "none" : "cannon")
-                        }
-                      >
-                        {own?.combatMode === "cannon" ? "Stop Cannons" : "Fire Cannons"}
-                      </button>
-                      <button
-                        type="button"
-                        className={own?.combatMode === "harpoon" ? "btn-active-harpoon" : undefined}
-                        disabled={!lockedTarget || lockedTarget.kind !== "monster"}
-                        onClick={() =>
-                          setCombatMode(own?.combatMode === "harpoon" ? "none" : "harpoon")
-                        }
-                      >
-                        {own?.combatMode === "harpoon" ? "Stop Harpoons" : "Launch Harpoons"}
-                      </button>
-                      <button
-                        type="button"
-                        id="board-btn"
-                        disabled={!canBoardNow}
-                        onClick={boardTarget}
-                      >
-                        Board Ship
-                      </button>
-                      <button
-                        type="button"
-                        id="repair-btn"
-                        className={own?.repairing ? "btn-active-repair" : undefined}
-                        onClick={toggleRepair}
-                      >
-                        {own?.repairing ? "Repairing…" : "Repair Hull"}
-                      </button>
-                      {lockedTarget && (
-                        <button type="button" onClick={() => selectTarget(null)}>
-                          Clear Target
-                        </button>
-                      )}
-                    </div>
-                    {own && (
-                      <div className="ammo-switcher" aria-label="Ammunition selection">
-                        <span className="ammo-label">Ammo:</span>
-                        {(
-                          [
-                            "round_shot",
-                            "chain_shot",
-                            "grapeshot",
-                            "incendiary_shot",
-                            "ap_shot",
-                          ] as AmmoTypeId[]
-                        ).map(ammoId => {
-                          const spec = AMMO_CATALOG[ammoId];
-                          const stock =
-                            ammoId === "chain_shot"
-                              ? own.chainShotCount
-                              : ammoId === "grapeshot"
-                                ? own.grapeshotCount
-                                : ammoId === "incendiary_shot"
-                                  ? own.incendiaryShotCount
-                                  : ammoId === "ap_shot"
-                                    ? own.apShotCount
-                                    : null;
-                            const active = own.ammoType === ammoId;
-                            return (
-                              <button
-                                key={ammoId}
-                                type="button"
-                                className={active ? "ammo-btn ammo-active" : "ammo-btn"}
-                                disabled={stock !== null && stock <= 0}
-                                onClick={() => setAmmo(ammoId)}
-                              >
-                                {spec.name}
-                                {stock !== null ? ` (${stock})` : ""}
-                              </button>
-                            );
-                          },
-                        )}
-                        {(["bronze_harpoon", "barbed_harpoon"] as AmmoTypeId[]).map(ammoId => {
-                          const spec = AMMO_CATALOG[ammoId];
-                          const stock = ammoId === "barbed_harpoon" ? own.barbedHarpoonCount : null;
-                          const active = own.harpoonType === ammoId;
-                          return (
-                            <button
-                              key={ammoId}
-                              type="button"
-                              className={active ? "ammo-btn ammo-active-harpoon" : "ammo-btn"}
-                              disabled={stock !== null && stock <= 0}
-                              onClick={() => setAmmo(ammoId)}
-                            >
-                              {spec.name}
-                              {stock !== null ? ` (${stock})` : ""}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
               </section>
-              <aside aria-label="Voyage information">
+              <aside className="chart-table-deck" aria-label="Voyage information">
                 <section aria-labelledby="course-heading">
                   <h2 id="course-heading">Your course</h2>
-                  {own && (
-                    <div className="own-hp-wrap">
-                      <div className="target-line">
-                        <span>Hull integrity</span>
-                        <strong id="own-hp">
-                          {Math.round(own.hp)} / {Math.round(own.maxHp)} HP
-                        </strong>
-                      </div>
-                      <div className="hp-track" aria-hidden="true">
-                        <div
-                          className="hp-fill hp-own"
-                          style={{
-                            width: `${Math.max(0, Math.min(100, (own.hp / Math.max(1, own.maxHp)) * 100))}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
                   <dl>
                     <div>
                       <dt>Captain</dt>
@@ -953,9 +1125,7 @@ export function App() {
                     </div>
                     <div>
                       <dt>Kills</dt>
-                      <dd id="own-kills">
-                        {own ? String(own.kills) : "—"}
-                      </dd>
+                      <dd id="own-kills">{own ? String(own.kills) : "—"}</dd>
                     </div>
                     {own && (
                       <div>
@@ -1015,17 +1185,6 @@ export function App() {
                       Sail to coordinates
                     </button>
                   </form>
-                </section>
-                <section aria-labelledby="minimap-heading">
-                  <h2 id="minimap-heading">Minimap</h2>
-                  <Minimap
-                    mapDef={activeMap}
-                    captains={captains}
-                    contacts={minimapContacts}
-                    ownId={own?.id}
-                    disabled={!connected}
-                    onMove={move}
-                  />
                 </section>
                 {connected && (
                   <section aria-labelledby="portals-heading">
@@ -1117,52 +1276,6 @@ export function App() {
                     </ul>
                   )}
                 </section>
-                {connected && (
-                  <section id="chat-panel" aria-labelledby="chat-heading">
-                    <h2 id="chat-heading">Sea Radio</h2>
-                    <ul id="chat-messages" className="chat-messages" aria-live="polite">
-                      {chatMessages.length === 0 ? (
-                        <li className="chat-empty">Channel quiet. Hail nearby captains.</li>
-                      ) : (
-                        chatMessages.map(msg => (
-                          <li key={msg.id} className="chat-line">
-                            <span className={`chat-ch chat-${msg.channel}`}>
-                              {msg.channel === "global" ? "Global" : msg.mapCode}
-                            </span>{" "}
-                            <strong>
-                              {msg.guildTag ? `[${msg.guildTag}] ` : ""}
-                              {msg.senderName}:
-                            </strong>{" "}
-                            <span>{msg.text}</span>
-                          </li>
-                        ))
-                      )}
-                    </ul>
-                    <form className="chat-form" onSubmit={submitChat}>
-                      <select
-                        id="chat-channel"
-                        aria-label="Chat channel"
-                        value={chatChannel}
-                        onChange={e => setChatChannel(e.target.value as ChatChannel)}
-                      >
-                        <option value="sector">Sector</option>
-                        <option value="global">Global</option>
-                      </select>
-                      <input
-                        id="chat-input"
-                        type="text"
-                        value={chatInput}
-                        onChange={e => setChatInput(e.target.value)}
-                        maxLength={200}
-                        placeholder="Transmit signal…"
-                        aria-label="Chat message"
-                      />
-                      <button id="chat-send" type="submit">
-                        Send
-                      </button>
-                    </form>
-                  </section>
-                )}
               </aside>
             </div>
           </>

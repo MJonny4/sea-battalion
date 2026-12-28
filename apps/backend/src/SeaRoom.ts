@@ -1540,6 +1540,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       this.emitCombat({
         type: "shot",
         weapon: "cannon",
+        ammoType: ammoId,
         fromX: ship.x,
         fromY: ship.y,
         toX: npc.x,
@@ -1557,6 +1558,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       this.emitCombat({
         type: "shot",
         weapon: "harpoon",
+        ammoType: ammoId,
         fromX: ship.x,
         fromY: ship.y,
         toX: monster.x,
@@ -1596,6 +1598,7 @@ export class SeaRoom extends Room<{ state: SeaState }> {
       this.emitCombat({
         type: "shot",
         weapon: "cannon",
+        ammoType: ammoId,
         fromX: ship.x,
         fromY: ship.y,
         toX: victim.x,

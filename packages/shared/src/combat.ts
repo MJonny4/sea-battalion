@@ -453,6 +453,7 @@ export type CombatEvent =
   | {
       type: "shot";
       weapon: "cannon" | "harpoon";
+      ammoType?: string;
       fromX: number;
       fromY: number;
       toX: number;

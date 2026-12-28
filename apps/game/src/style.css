@@ -133,7 +133,9 @@ label input {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 32px;
-  background: #403024;
+  background:
+    linear-gradient(180deg, rgba(42, 28, 19, 0.82), rgba(56, 38, 25, 0.9)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
   color: var(--paper);
   border-bottom: 3px solid var(--brass);
   padding: 20px max(24px, calc((100vw - 1440px) / 2));
@@ -187,9 +189,8 @@ main {
 
 .sea-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
-  align-items: start;
-  gap: 28px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
 }
 
 .chart-frame {
@@ -205,7 +206,10 @@ main {
   justify-content: space-between;
   gap: 12px;
   padding: 18px 20px;
-  background: #204a4f;
+  background:
+    linear-gradient(180deg, rgba(44, 30, 20, 0.78), rgba(32, 46, 48, 0.88)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
+  border-bottom: 2px solid var(--brass);
 }
 
 .chart-heading h2 {
@@ -225,11 +229,15 @@ main {
 
 #ocean-chart {
   position: relative;
-  height: 550px;
   width: 100%;
   overflow: hidden;
   touch-action: manipulation;
   background: #0d2b32;
+}
+
+.ocean-canvas-stage {
+  height: 700px;
+  width: 100%;
 }
 
 #ocean-chart:focus-visible {
@@ -246,36 +254,31 @@ main {
 
 .chart-help {
   position: absolute;
-  z-index: 1;
-  pointer-events: none;
-  inset: auto 16px 12px;
-  color: #e6efe9;
-  text-align: center;
-  font-size: 11px;
-  text-shadow: 0 1px 2px rgba(8, 22, 26, 0.9);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .zoom-controls {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 2;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   border: 1px solid var(--brass);
-  background: rgba(34, 26, 20, 0.88);
+  background: rgba(29, 21, 15, 0.9);
   color: var(--paper);
 }
 
 .zoom-controls button {
-  min-width: 44px;
+  min-width: 40px;
   min-height: 44px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   border: 0;
   border-left: 1px solid rgba(161, 125, 68, 0.55);
   background: transparent;
   color: var(--paper);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -663,16 +666,22 @@ dd {
   justify-content: space-between;
   align-items: center;
   gap: 12px 20px;
-  border-bottom: 1px solid #c1ac87;
-  padding-bottom: 16px;
+  padding: 16px 20px;
+  margin: -24px -24px 0;
+  background:
+    linear-gradient(180deg, rgba(44, 30, 20, 0.82), rgba(64, 45, 30, 0.9)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
+  border-bottom: 2px solid var(--brass);
+  color: var(--paper);
 }
 
 .harbor-header h2 {
   margin: 0 0 4px;
+  color: #f4d898;
 }
 
 .harbor-header p {
-  color: var(--muted);
+  color: #e6d7b9;
   font-size: 13px;
 }
 
@@ -824,11 +833,18 @@ footer {
     margin-left: 0;
   }
   #ocean-chart {
-    height: 460px;
+    height: 380px;
   }
 }
 
 @media (max-width: 600px) {
+  .harbor-header {
+    padding: 14px 16px;
+    margin: -16px -16px 0;
+  }
+  .harbor-panel {
+    padding: 16px;
+  }
   main {
     padding: 20px 16px;
   }
@@ -1097,5 +1113,486 @@ footer {
 @media (max-width: 600px) {
   .chat-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Visual & 3D Polish: Target plaque, Compass Minimap bezel, Harbor artwork banners */
+.chart-target-plaque {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  pointer-events: none;
+  min-width: 196px;
+  max-width: min(260px, calc(100% - 220px));
+  padding: 8px 12px;
+  border: 1px solid var(--gold);
+  background: rgba(29, 21, 15, 0.88);
+  color: var(--paper);
+  display: grid;
+  gap: 5px;
+}
+
+.chart-target-plaque-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.chart-target-plaque strong {
+  color: #ffe399;
+  font-family: Cinzel, Georgia, serif;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chart-target-plaque-hp {
+  font-size: 11px;
+  color: #e6dcc4;
+  white-space: nowrap;
+}
+
+.minimap-bezel {
+  position: relative;
+  padding: 10px;
+  border: 2px solid var(--gold);
+  background:
+    linear-gradient(180deg, rgba(44, 30, 20, 0.85), rgba(32, 22, 14, 0.92)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
+}
+
+.compass-pip {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--gold);
+  background: #3b2a1c;
+  color: #f4d898;
+  font-family: Cinzel, Georgia, serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.compass-n {
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -35%);
+}
+
+.compass-s {
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 35%);
+}
+
+.compass-e {
+  right: 0;
+  top: 50%;
+  transform: translate(35%, -50%);
+}
+
+.compass-w {
+  left: 0;
+  top: 50%;
+  transform: translate(-35%, -50%);
+}
+
+.harbor-overview,
+.harbor-foundry {
+  display: grid;
+  gap: 16px;
+}
+
+.harbor-banner,
+.foundry-banner {
+  margin: 0;
+  border: 1px solid var(--brass);
+  background: #2f2218;
+  overflow: hidden;
+}
+
+.harbor-banner img,
+.foundry-banner img {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+
+.harbor-banner img {
+  height: 210px;
+  object-position: center 48%;
+}
+
+.foundry-banner img {
+  height: 165px;
+  object-position: center 45%;
+}
+
+.harbor-banner figcaption,
+.foundry-banner figcaption {
+  padding: 8px 14px;
+  font-family: Cinzel, Georgia, serif;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #f3d48e;
+  border-top: 1px solid rgba(216, 180, 111, 0.45);
+}
+
+@media (max-width: 600px) {
+  .chart-target-plaque {
+    top: auto;
+    bottom: 38px;
+    left: 10px;
+    min-width: 160px;
+    max-width: calc(100% - 20px);
+    padding: 6px 10px;
+  }
+  .harbor-banner img {
+    height: 145px;
+  }
+  .foundry-banner img {
+    height: 125px;
+  }
+}
+
+/* Phase 1: Full-bleed Sea Chart rulers, floating HUD docks, and numbered SVG quickbar */
+.chart-ruler-top {
+  position: absolute;
+  top: 0;
+  left: 26px;
+  right: 0;
+  height: 22px;
+  z-index: 2;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: center;
+  background: rgba(10, 22, 32, 0.78);
+  border-bottom: 1px solid rgba(216, 180, 111, 0.35);
+  color: #c8dae2;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.chart-ruler-left {
+  position: absolute;
+  top: 22px;
+  left: 0;
+  bottom: 0;
+  width: 26px;
+  z-index: 2;
+  pointer-events: none;
+  display: grid;
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  background: rgba(10, 22, 32, 0.78);
+  border-right: 1px solid rgba(216, 180, 111, 0.35);
+  color: #c8dae2;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.chart-target-plaque {
+  top: 30px;
+  left: 34px;
+}
+
+.chart-top-right-dock {
+  position: absolute;
+  top: 28px;
+  right: 10px;
+  z-index: 3;
+  width: 242px;
+  display: grid;
+  gap: 6px;
+}
+
+.chart-bottom-center-dock {
+  position: absolute;
+  bottom: 10px;
+  left: 34px;
+  right: 312px;
+  z-index: 3;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.chart-bottom-right-dock {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 286px;
+}
+
+.command-dock {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--gold);
+  background:
+    linear-gradient(180deg, rgba(44, 30, 20, 0.92), rgba(24, 17, 12, 0.95)),
+    url("/harbor/walnut.jpg") center / cover no-repeat;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--paper);
+}
+
+.dock-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.dock-own-status {
+  flex: 0 0 132px;
+  display: grid;
+  gap: 4px;
+}
+
+.dock-hp-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #f3d48e;
+}
+
+.dock-target-summary {
+  flex: 1 1 150px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.command-dock .combat-actions {
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.command-dock .combat-actions button {
+  min-height: 44px;
+  padding: 5px 8px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qb-icon {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.ammo-quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  border-top: 1px solid rgba(216, 180, 111, 0.35);
+  padding-top: 7px;
+}
+
+.qb-slot {
+  position: relative;
+  min-height: 44px;
+  flex: 1 1 78px;
+  padding: 5px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid rgba(161, 125, 68, 0.72);
+  background: rgba(16, 30, 36, 0.92);
+  color: #edf4f2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.qb-slot:hover:enabled {
+  background: rgba(40, 74, 82, 0.95);
+}
+
+.qb-slot:disabled {
+  background: rgba(15, 22, 26, 0.75);
+  color: #7d8f93;
+  border-color: rgba(88, 96, 98, 0.45);
+}
+
+.qb-active {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: #ffe399;
+}
+
+.qb-active-harpoon {
+  background: #2f966e;
+  color: #f2fff9;
+  border-color: #a4f0d1;
+}
+
+.slot-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+.qb-label {
+  white-space: nowrap;
+}
+
+.qb-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 4px;
+  background: rgba(0, 0, 0, 0.42);
+  color: #ffe8a3;
+}
+
+.qb-active .qb-count {
+  background: rgba(48, 34, 22, 0.25);
+  color: #302216;
+}
+
+.chat-overlay {
+  border: 1px solid var(--brass);
+  background: rgba(12, 24, 34, 0.88);
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+  color: #e8f1ee;
+}
+
+.chat-overlay-title {
+  font-size: 12px;
+  margin: 0;
+  color: #f3d48e;
+  letter-spacing: 0.04em;
+}
+
+.chat-overlay .chat-messages {
+  margin: 0;
+  max-height: 98px;
+  min-height: 58px;
+  border-color: rgba(161, 125, 68, 0.45);
+  background: rgba(6, 14, 20, 0.72);
+  color: #e8f1ee;
+}
+
+.chat-overlay .chat-empty {
+  color: #a3bcc2;
+}
+
+.chat-overlay .chat-ch {
+  background: #1c4452;
+  border-color: #4f8594;
+  color: #d8f2f7;
+}
+
+.chat-overlay .chat-form select,
+.chat-overlay .chat-form input {
+  background: rgba(16, 30, 40, 0.92);
+  color: #f2f7f5;
+  border-color: rgba(161, 125, 68, 0.7);
+  font-size: 12px;
+  padding: 6px 6px;
+}
+
+.chat-overlay .chat-form input::placeholder {
+  color: #9cb4bc;
+}
+
+.chat-overlay .chat-form button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.chart-table-deck {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid var(--brass);
+  background: var(--paper);
+}
+
+.chart-table-deck section {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+@media (max-width: 1120px) {
+  .chart-bottom-center-dock {
+    right: 306px;
+    left: 30px;
+  }
+  .command-dock .combat-actions button {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 960px) {
+  #ocean-chart {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .ocean-canvas-stage {
+    height: 420px;
+  }
+  .chart-ruler-top,
+  .chart-ruler-left {
+    display: none;
+  }
+  .chart-target-plaque,
+  .chart-top-right-dock,
+  .chart-bottom-center-dock,
+  .chart-bottom-right-dock {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  .chart-top-right-dock {
+    padding: 10px;
+    background: #143238;
+    border-top: 1px solid var(--brass);
+  }
+  .chart-table-deck {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .ocean-canvas-stage {
+    height: 340px;
+  }
+  .chart-table-deck {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+  .dock-own-status {
+    flex: 1 1 100%;
+  }
+  .qb-slot {
+    flex: 1 1 calc(50% - 5px);
   }
 }
